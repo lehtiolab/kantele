@@ -44,9 +44,7 @@ function setConfirm() {
 <span title={help} class={`icon is-small is-info`}><i class={`fa fa-${icon}`}></i></span>
 
 {:else if field.type === 'state'}
-<a title={helptext}>
-  <span class={`icon is-small ${color[value]}`}><i class="fa fa-square"></i></span>
-</a>
+<span class={`icon is-small title={helptext} ${color[value]}`}><i class="fa fa-square"></i></span>
 
 {:else if field.type === 'button' && allowedActions.indexOf(value) > -1}
 
