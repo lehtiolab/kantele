@@ -215,6 +215,8 @@ class DownloadFilesToServerShare(RsyncFilesServershare):
 class RemoveFilesFromServershare(RemoveDatasetFilesFromServershare):
     '''Does the same as remove_dset_files_servershare, but for when files
     are not in a dataset
+    We dont need to error if not all sfloc_ids are found with purged=False, that can
+    be a result of a canceled job
     '''
     refname = 'purge_files'
 
@@ -222,12 +224,6 @@ class RemoveFilesFromServershare(RemoveDatasetFilesFromServershare):
         srcsfs = self.oncreate_getfiles_query(**kwargs)
         if srcsfs.filter(active=True).count() < len(kwargs['sfloc_ids']):
             return ('Some files asked to delete are marked as deleted already, please contact admin')
-        return self._check_error_either(srcsfs, **kwargs)
-
-    def check_error_on_running(self, **kwargs):
-        srcsfs = self.getfiles_query(**kwargs)
-        if srcsfs.filter(purged=False).count() < len(kwargs['sfloc_ids']):
-            return ('Some files asked to delete for dataset/server do not exist, please contact admin')
         return self._check_error_either(srcsfs, **kwargs)
 
     def _check_error_either(self, srcsfls, **kwargs):
