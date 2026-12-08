@@ -1093,7 +1093,6 @@ def fetch_dset_details(dset):
 @login_required
 @require_POST
 def create_mzmls(request):
-    # FIXME this is really slow somehow
     '''It is assumed that a dataset's files all come from the same instrument,
     and therefore need the same parameters when creating mzML files'''
     data = json.loads(request.body.decode('utf-8'))
@@ -1120,18 +1119,17 @@ def create_mzmls(request):
         pwiz_options.append('combineIonMobilitySpectra')
 
     num_rawfns = filemodels.RawFile.objects.filter(datasetrawfile__dataset_id=data['dsid']).count()
-    mzmls_exist_any_deleted_state = filemodels.StoredFile.objects.filter(
+    mzmls_exist = filemodels.StoredFile.objects.filter(deleted=False, storedfileloc__active=True,
             rawfile__datasetrawfile__dataset=dset, checked=True, mzmlfile__isnull=False)
-    mzmls_exist = mzmls_exist_any_deleted_state.filter(deleted=False, storedfileloc__active=True)
     mzmls_exist_samepw = mzmls_exist.filter(mzmlfile__pwiz=pwiz)
     if num_rawfns == mzmls_exist_samepw.count():
         return JsonResponse({'error': 'This dataset already has existing mzML files of that '
             'proteowizard version'}, status=403)
     # Get all sfl which are on a share attached to analysis server
+    servershares = filemodels.ServerShare.objects.filter(fileservershare__server__active=True,
+            active=True, fileservershare__server__analysisserverprofile__isnull=False)
     rawsfl = filemodels.StoredFileLoc.objects.filter(sfile__rawfile__datasetrawfile__dataset=dset,
-            active=True, sfile__mzmlfile__isnull=True,
-            servershare__fileservershare__server__analysisserverprofile__isnull=False,
-            servershare__active=True, servershare__fileservershare__server__active=True)
+            active=True, sfile__mzmlfile__isnull=True, servershare__in=servershares)
     source_ssid = False
     for servershare_test in rawsfl.values('servershare').annotate(nrsf=Count('servershare')):
         if servershare_test['nrsf'] == num_rawfns:
