@@ -14,7 +14,7 @@ class PrincipalInvestigator(models.Model):
         return self.name
 
 
-class ProjectTypeName(models.Model):
+class ProjectGroup(models.Model):
     # Local/research, corefac, consortiumABC, etc
     # In future, this can be used for filtering in project reporting, as
     # well as assigning if data is allowed on specific server
@@ -26,7 +26,7 @@ class Project(models.Model):
     pi = models.ForeignKey(PrincipalInvestigator, on_delete=models.CASCADE)
     active = models.BooleanField(default=True)
     registered = models.DateTimeField(auto_now_add=True)
-    ptype = models.ForeignKey(ProjectTypeName, on_delete=models.CASCADE)
+    pgroup = models.ForeignKey(ProjectGroup, on_delete=models.CASCADE)
     # external ref for things like iLab API or something, can be blank
     externalref = models.TextField()
 

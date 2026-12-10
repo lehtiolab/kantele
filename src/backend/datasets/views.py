@@ -27,11 +27,11 @@ INTERNAL_PI_PK = 1
 
 
 def get_dset_context(proj_id):
-    proj = models.Project.objects.values('name', 'pi__name', 'ptype__name', 'ptype_id').get(pk=proj_id)
+    proj = models.Project.objects.values('name', 'pi__name', 'pgroup__name', 'pgroup_id').get(pk=proj_id)
     return {'dataset_id': 'false', 'is_owner': 'true', 'initdata': {'name': proj['name'],
-        'proj_id': proj_id, 'pi_name': proj['pi__name'], 'ptype': proj['ptype__name'],
+        'proj_id': proj_id, 'pi_name': proj['pi__name'], 'pgroup': proj['pgroup__name'],
         'secclass': max(models.DataSecurityClass),
-        'isExternal': proj['ptype_id'] != settings.LOCAL_PTYPE_ID,
+        'isExternal': proj['pgroup_id'] != settings.LOCAL_PTYPE_ID,
         'datasettypes': [{'name': x.name, 'id': x.id} for x in
             models.Datatype.objects.filter(public=True)],
         'securityclasses': [{'id': x[0], 'name': x[1]} for x in models.DataSecurityClass.choices],
@@ -53,11 +53,11 @@ def new_dataset(request, proj_id):
 def show_dataset(request, dataset_id):
     try:
         dset = models.Dataset.objects.filter(purged=False, pk=dataset_id).values('pk', 'deleted',
-                'runname__experiment__project_id', 'runname__experiment__project__ptype_id',
+                'runname__experiment__project_id', 'runname__experiment__project__pgroup_id',
                 'date', 'securityclass').get()
     except models.Dataset.DoesNotExist:
         return HttpResponseNotFound()
-    is_owner = check_ownership(request.user, dset['runname__experiment__project__ptype_id'],
+    is_owner = check_ownership(request.user, dset['runname__experiment__project__pgroup_id'],
             dset['pk'], dset['deleted'])
     context = get_dset_context(dset['runname__experiment__project_id'])
     context.update({'dataset_id': dataset_id, 'is_owner': json.dumps(is_owner)})
@@ -119,7 +119,7 @@ def dataset_info(request, project_id, dataset_id=False):
         if hasattr(dset, 'prefractionationdataset'):
             response_json['dsinfo'].update(pf_dataset_info_json(
                 dset.prefractionationdataset))
-        if dset.runname.experiment.project.ptype_id != settings.LOCAL_PTYPE_ID:
+        if dset.runname.experiment.project.pgroup_id != settings.LOCAL_PTYPE_ID:
             mail = models.ExternalDatasetContact.objects.get(dataset_id=dset.id)
             response_json['dsinfo'].update({'externalcontactmail': mail.email})
     return JsonResponse(response_json)
@@ -471,7 +471,7 @@ def update_dataset(data, user_id):
     dset.save()
     for dtcs in new_dtcs:
         dtcs.save()
-    if dset.runname.experiment.project.ptype_id != settings.LOCAL_PTYPE_ID:
+    if dset.runname.experiment.project.pgroup_id != settings.LOCAL_PTYPE_ID:
         try:
             if dset.externaldatasetcontact.email != data['externalcontact']:
                 dset.externaldatasetcontact.email = data['externalcontact']
@@ -733,14 +733,14 @@ def move_dset_samples_other_project(dset, project):
 def save_new_project(request):
     data = json.loads(request.body.decode('utf-8'))
     try:
-        data['pi_id'], data['ptype_id'], data['name'], data['extref']
+        data['pi_id'], data['pgroup_id'], data['name'], data['extref']
     except KeyError:
         return JsonResponse({'error': 'Please fill in the fields'}, status=400)
 
     newpiname = False
     if is_invalid_proj_exp_runnames(data['name']):
         return JsonResponse({'error': f'Project name cannot contain characters except {settings.ALLOWED_PROJEXPRUN_CHARS}'}, status=403)
-    elif data['ptype_id'] == settings.LOCAL_PTYPE_ID:
+    elif data['pgroup_id'] == settings.LOCAL_PTYPE_ID:
         # FIXME set internal PI in conf/settings maybe
         pi_id = INTERNAL_PI_PK
     elif not (newpiname := data.get('newpiname', False)):
@@ -757,7 +757,7 @@ def save_new_project(request):
     if newpiname:
         pi_id = models.PrincipalInvestigator.objects.create(name=data['newpiname']).pk
     project = models.Project.objects.create(name=data['name'], pi_id=pi_id,
-            ptype_id=data['ptype_id'], externalref=data['extref'])
+            pgroup_id=data['pgroup_id'], externalref=data['extref'])
     tableproject, _order = populate_proj(models.Project.objects.filter(pk=project.pk), request.user)
     models.ProjectLog.objects.create(project=project, level=models.ProjLogLevels.OPEN,
             message=f'Project opened by user {request.user.id}')
@@ -769,7 +769,7 @@ def populate_proj(dbprojs, user):
     for proj in dbprojs.annotate(dsmax=Max('experiment__runname__dataset__date'),
             anamax=Max('experiment__runname__dataset__datasetanalysis__analysis__date')
             ).annotate(greatdate=Greatest('dsmax', 'anamax')).order_by('-greatdate'
-            ).values('pk', 'name', 'active', 'registered', 'ptype__name', 'greatdate',
+            ).values('pk', 'name', 'active', 'registered', 'pgroup__name', 'greatdate',
                     'projectexpiry__active'):
         order.append(proj['pk'])
         dset_q = models.Dataset.objects.filter(runname__experiment__project_id=proj['pk'])
@@ -778,7 +778,7 @@ def populate_proj(dbprojs, user):
             'name': proj['name'],
             'inactive': proj['active'] == False,
             'start': datetime.strftime(proj['registered'], '%Y-%m-%d %H:%M'),
-            'ptype': proj['ptype__name'],
+            'pgroup': proj['pgroup__name'],
             'dset_ids': [x['pk'] for x in dset_q.values('pk')],
             'ana_ids': [x['pk'] for x in am.Analysis.objects.filter(
                 datasetanalysis__dataset__in=dset_q).values('pk').distinct('pk')],
@@ -804,11 +804,11 @@ def change_owners(request):
     data = json.loads(request.body.decode('utf-8'))
     try:
         dset = models.Dataset.objects.filter(pk=data['dataset_id']).values('pk', 'deleted',
-                'runname__experiment__project_id', 'runname__experiment__project__ptype_id').get()
+                'runname__experiment__project_id', 'runname__experiment__project__pgroup_id').get()
     except models.Dataset.DoesNotExist:
         print('change_owners could not find dataset with that ID {}'.format(data['dataset_id']))
         return JsonResponse({'error': 'Something went wrong trying to change ownership for that dataset'}, status=403)
-    if not check_ownership(request.user, dset['runname__experiment__project__ptype_id'], dset['pk'],
+    if not check_ownership(request.user, dset['runname__experiment__project__pgroup_id'], dset['pk'],
             dset['deleted']):
         return HttpResponseForbidden()
     dsownq = models.DatasetOwner.objects.filter(dataset_id=dset['pk'])
@@ -834,7 +834,7 @@ def get_dataset_owners_ids(dset):
     return [x.user.id for x in dset.datasetowner_set.all()]
 
 
-def check_ownership(user, ptype_id, dsid, deleted):
+def check_ownership(user, pgroup_id, dsid, deleted):
     """
     Ownership is OK if:
     - User is staff OR
@@ -845,11 +845,11 @@ def check_ownership(user, ptype_id, dsid, deleted):
     elif user.is_staff or user.id in [x['user_id'] for x in models.DatasetOwner.objects.filter(
             dataset_id=dsid).values('user_id')]:
         return True
-    elif ptype_id == settings.LOCAL_PTYPE_ID:
+    elif pgroup_id == settings.LOCAL_PTYPE_ID:
         return False
     else:
         try:
-            models.UserPtype.objects.get(ptype_id=ptype_id, user_id=user.id)
+            models.UserPtype.objects.get(pgroup_id=pgroup_id, user_id=user.id)
         except models.UserPtype.DoesNotExist:
             return False
     return True
@@ -871,8 +871,8 @@ def check_save_permission(dset_id, logged_in_user, action=False):
         return ('Dataset already unlocked', 403)
 
     ds = dsq.filter(locked=action == 'unlock').values('deleted',
-            'runname__experiment__project__ptype_id').get()
-    if check_ownership(logged_in_user, ds['runname__experiment__project__ptype_id'], dset_id,
+            'runname__experiment__project__pgroup_id').get()
+    if check_ownership(logged_in_user, ds['runname__experiment__project__pgroup_id'], dset_id,
             deleted=ds['deleted']):
         return (False, 200)
     else:
@@ -891,7 +891,7 @@ def get_or_create_px_dset(exp, px_acc, user_id):
         run = models.RunName(name=px_acc, experiment=experiment)
         run.save()
         data = {'datatype_id': models.Datatype.get_quantprot_id(), 'prefrac_id': False,
-                'ptype_id': settings.LOCAL_PTYPE_ID}
+                'pgroup_id': settings.LOCAL_PTYPE_ID}
         return save_new_dataset(data, project, experiment, run, user_id)
 
 
@@ -910,7 +910,7 @@ def save_new_dataset(data, project, experiment, runname, user_id):
     dsowner = models.DatasetOwner.objects.create(dataset=dset, user_id=user_id)
     if data['prefrac_id']:
         save_dataset_prefrac(dset.id, data)
-    if project.ptype_id != settings.LOCAL_PTYPE_ID:
+    if project.pgroup_id != settings.LOCAL_PTYPE_ID:
         dset_mail = models.ExternalDatasetContact.objects.create(dataset=dset,
                 email=data['externalcontact'])
     # Set components
@@ -1038,7 +1038,7 @@ def merge_projects(request):
         dsshare_upds, dsshare_jobs = [], []
         for dset in  models.Dataset.objects.filter(runname__experiment__project=proj).values(
                 'pk', 'deleted'):
-            if not check_ownership(request.user, proj.ptype_id, dset['pk'], dset['deleted']):
+            if not check_ownership(request.user, proj.pgroup_id, dset['pk'], dset['deleted']):
                 return JsonResponse({'error': f'You do not have the rights to move all datasets in project {proj.name}'}, status=403)
         for exp in proj.experiment_set.all():
             runnames_pks = [x.pk for x in exp.runname_set.all()]
@@ -1119,7 +1119,7 @@ def update_project(request):
     """
     data = json.loads(request.body.decode('utf-8'))
     try:
-        data['projid'], data['pi_id'], data['ptype_id'], data['newname']
+        data['projid'], data['pi_id'], data['pgroup_id'], data['newname']
         data['extref'], data['newpiname']
     except KeyError:
         return JsonResponse({'error': 'Please fill in the fields'}, status=400)
@@ -1139,14 +1139,14 @@ def update_project(request):
 
     for dset in models.Dataset.objects.filter(runname__experiment__project_id=data['projid']
             ).values('pk', 'deleted'):
-        if not check_ownership(request.user, proj.ptype_id, dset['pk'], dset['deleted']):
+        if not check_ownership(request.user, proj.pgroup_id, dset['pk'], dset['deleted']):
             return JsonResponse({'error': f'You do not have the rights to change all datasets in this project'}, status=403)
     models.ProjectLog.objects.create(project=proj, level=models.ProjLogLevels.INFO,
             message=f'User {request.user.id} updated project from {proj.name} -> {data["newname"]}, '
-            f'project type: {proj.ptype_id} -> {data["ptype_id"]}, PI: {proj.pi_id} -> {data["pi_id"]}, '
+            f'project type: {proj.pgroup_id} -> {data["pgroup_id"]}, PI: {proj.pi_id} -> {data["pi_id"]}, '
             f'reference: "{proj.externalref}" -> "{data["extref"]}"')
 
-    proj_q.update(name=data['newname'], pi_id=pi_id, ptype_id=data['ptype_id'], externalref=data['extref'])
+    proj_q.update(name=data['newname'], pi_id=pi_id, pgroup_id=data['pgroup_id'], externalref=data['extref'])
 
     for dss in models.DatasetServer.objects.select_related('storageshare').filter(active=True,
             dataset__runname__experiment__project_id=data['projid']):
@@ -1415,7 +1415,7 @@ def move_dataset_cold(request):
         dset = models.Dataset.objects.select_related('runname__experiment__project').get(pk=data['item_id'])
     except models.Dataset.DoesNotExist:
         return JsonResponse({'error': 'Dataset does not exist'}, status=403)
-    if not check_ownership(request.user, dset.runname.experiment.project.ptype_id, dset.pk,
+    if not check_ownership(request.user, dset.runname.experiment.project.pgroup_id, dset.pk,
             dset.deleted):
         return JsonResponse({'error': 'Cannot archive dataset, no permission for user'}, status=403)
     archived = archive_and_delete_dataset(dset)
@@ -1440,14 +1440,14 @@ def move_dataset_active(request):
     except models.Dataset.DoesNotExist:
         return JsonResponse({'error': 'Dataset does not exist'}, status=403)
     # check_ownership without deleted demand:
-    pt_id = dset.runname.experiment.project.ptype_id 
+    pt_id = dset.runname.experiment.project.pgroup_id 
     if request.user.id in get_dataset_owners_ids(dset) or request.user.is_staff:
         pass
     elif pt_id == settings.LOCAL_PTYPE_ID:
         return JsonResponse({'error': 'Cannot reactivate dataset, no permission for user'}, status=403)
     else:
         try:
-            models.UserPtype.objects.get(ptype_id=pt_id, user_id=request.user.id)
+            models.UserPtype.objects.get(pgroup_id=pt_id, user_id=request.user.id)
         except models.UserPtype.DoesNotExist:
             return JsonResponse({'error': 'Cannot reactivate dataset, no permission for user'}, status=403)
     
@@ -1665,10 +1665,10 @@ def update_dataset_prefrac(pfds, data):
 
 @login_required
 def get_project(request, project_id):
-    proj = models.Project.objects.select_related('pi', 'ptype').get(pk=project_id)
+    proj = models.Project.objects.select_related('pi', 'pgroup').get(pk=project_id)
     return JsonResponse({
         'id': project_id, 'pi_name': proj.pi.name, 'name': proj.name,
-		'ptype_name': proj.ptype.name, 'isExternal': proj.ptype_id != settings.LOCAL_PTYPE_ID,
+		'pgroup_name': proj.pgroup.name, 'isExternal': proj.pgroup_id != settings.LOCAL_PTYPE_ID,
         'projsamples': {x.id: {'name': x.sample, 'id': x.id} for x in models.ProjectSample.objects.filter(project_id=project_id)},
         'experiments': [{'id': x.id, 'name': x.name} for x in 
         models.Experiment.objects.filter(project_id=project_id)]})

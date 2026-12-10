@@ -39,9 +39,10 @@ def home(request):
     """Returns home view with apps that will separately request"""
     context = {
                'username': request.user.username,
-               'ptypes': [{'name': x.name, 'id': x.id} for x in
-                     dsmodels.ProjectTypeName.objects.all()],
-               'local_ptype_id': settings.LOCAL_PTYPE_ID,
+               # FIXME pgroups will be per user
+               'pgroups': [{'name': x.name, 'id': x.id} for x in
+                     dsmodels.ProjectGroup.objects.all()],
+               'local_pgroup_id': settings.LOCAL_PTYPE_ID,
               'external_pis': {x.id: {'name': x.name, 'id': x.id} for x in
                   dsmodels.PrincipalInvestigator.objects.all()},
                }
@@ -59,9 +60,9 @@ def find_projects(userquery):
             case ['to', date]:
                 if dt := parse_userquery(date, 'date'):
                     parsed_query &= Q(registered__lte=dt)
-            case ['type', projtype]:
-                ptypename = {'cf': settings.CF_PTYPE_NAME}.get(projtype) or projtype
-                parsed_query &= Q(ptype__name__iexact=ptypename)
+            case ['type', projgroup]:
+                pgroupname = {'cf': settings.CF_PTYPE_NAME}.get(projgroup) or projgroup
+                parsed_query &= Q(pgroup__name__iexact=pgroupname)
             case ['name', name]:
                 parsed_query &= Q(name=name)
             case ['active', yesno]:
@@ -100,9 +101,9 @@ def find_datasets(userquery):
             case ['to', date]:
                 if dt := parse_userquery(date, 'date'):
                     parsed_query &= Q(date__lte=dt)
-            case ['type', projtype]:
-                ptypename = {'cf': settings.CF_PTYPE_NAME}.get(projtype) or projtype
-                parsed_query &= Q(runname__experiment__project__ptype__name__iexact=ptypename)
+            case ['type', projgroup]:
+                pgroupname = {'cf': settings.CF_PTYPE_NAME}.get(projgroup) or projgroup
+                parsed_query &= Q(runname__experiment__project__pgroup__name__iexact=pgroupname)
             case ['deleted', yesno]:
                 parsed_query &= Q(deleted={'yes': True, 'true': True, 'no': False, 'false': False}[yesno])
             case ['user', username]:
@@ -565,7 +566,7 @@ def populate_analysis(analyses, user):
 
 @login_required
 def get_proj_info(request, proj_id):
-    proj = dsmodels.Project.objects.filter(pk=proj_id).values('ptype_id', 'ptype__name', 'name',
+    proj = dsmodels.Project.objects.filter(pk=proj_id).values('pgroup_id', 'pgroup__name', 'name',
             'externalref', 'registered', 'pi_id', 'projectexpiry__date', 'projectexpiry__active'
             ).get()
     files = filemodels.StoredFile.objects.filter(mzmlfile__isnull=True,
@@ -577,11 +578,11 @@ def get_proj_info(request, proj_id):
             'stored_total_xbytes': getxbytes(files.aggregate(Sum('rawfile__size'))['rawfile__size__sum']),
             'nrstoredfiles': {x['filetype__name']: x['ftcount'] for x in nr_files},
             'name': proj['name'],
-            'ptype_id': proj['ptype_id'],
+            'pgroup_id': proj['pgroup_id'],
             'pi_id': proj['pi_id'],
             'extref': proj['externalref'],
             'regdate': datetime.strftime(proj['registered'], '%Y-%m-%d %H:%M'),
-            'type': proj['ptype__name'],
+            'type': proj['pgroup__name'],
             'instruments': [x['rawfile__producer__name'] for x in
                 files.values('rawfile__producer__name').distinct()],
             'nrdsets': dsets.count(),
@@ -612,8 +613,8 @@ def populate_dset(dbdsets, user):
                     'filejob__rawfile__datasetrawfile__dataset_id'):
         dsid = job['filejob__rawfile__datasetrawfile__dataset_id']
         dsjobmap[dsid].append((str(job['pk']), job['state']))
-    for dset in dbdsets.values('pk', 'deleted', 'runname__experiment__project__ptype_id', 'locked',
-            'date', 'runname__experiment__name', 'runname__experiment__project__ptype__name',
+    for dset in dbdsets.values('pk', 'deleted', 'runname__experiment__project__pgroup_id', 'locked',
+            'date', 'runname__experiment__name', 'runname__experiment__project__pgroup__name',
             'runname__experiment__project__name', 'runname__name', 
             'runname__experiment__project_id', 'datatype__name',
             'prefractionationdataset__prefractionation__name', 'prefractionationdataset__hiriefdataset__hirief'):
@@ -623,7 +624,7 @@ def populate_dset(dbdsets, user):
         dsfiles_ids = [x['pk'] for x in dsfiles.values('pk')]
         ownerq = dsmodels.DatasetOwner.objects.filter(dataset_id=dset['pk'])
         owners = [x['user_id'] for x in ownerq.values('user_id')]
-        is_owner  = check_ownership(user, dset['runname__experiment__project__ptype_id'],
+        is_owner  = check_ownership(user, dset['runname__experiment__project__pgroup_id'],
                 dset['deleted'], owners) 
         dsets[dset['pk']] = {
             'id': dset['pk'],
@@ -640,7 +641,7 @@ def populate_dset(dbdsets, user):
             'storestate': [storestate, nrfiles],
             'lockstate': dset['locked'],
             'fn_ids': dsfiles_ids,
-            'ptype': dset['runname__experiment__project__ptype__name'],
+            'pgroup': dset['runname__experiment__project__pgroup__name'],
             'prefrac': False,
             'smallstatus': [],
         }
@@ -1308,7 +1309,7 @@ def delete_mzmls(request):
     data = json.loads(request.body.decode('utf-8'))
     try:
         dset = dsmodels.Dataset.objects.filter(pk=data['dsid'], deleted=False).values('pk',
-                'deleted', 'runname__experiment__project__ptype_id').get()
+                'deleted', 'runname__experiment__project__pgroup_id').get()
         pwiz = anmodels.Proteowizard.objects.filter(pk=data['pwiz_id']).values('pk').get()
         refined = data['refined']
     except KeyError:
@@ -1317,7 +1318,7 @@ def delete_mzmls(request):
         return JsonResponse({'error': 'Proteowizard version does not exist'}, status=400)
     except dsmodels.Dataset.DoesNotExist:
         return JsonResponse({'error': 'Dataset does not exist or is deleted'}, status=403)
-    if not check_ownership(request.user, dset['runname__experiment__project__ptype_id'],
+    if not check_ownership(request.user, dset['runname__experiment__project__pgroup_id'],
                 dset['pk'], dset['deleted']):
         return JsonResponse({'error': 'File is in a dataset which you are not authorized to '
             'change'}, status=403)

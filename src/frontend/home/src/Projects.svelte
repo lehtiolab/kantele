@@ -19,20 +19,20 @@ let purgeConfirm;
 let creatingNewProject = false;
 
 let newproj_name;
-let newproj_ptype_id = local_ptype_id;
+let newproj_pgroup_id = local_pgroup_id;
 let newproj_piname;
 let newproj_newpiname = '';
 let newproj_pi_id = '';
 let newproj_extref = '';
 let projects;
-$: newProjIsExternal = Boolean(newproj_ptype_id !== local_ptype_id);
+$: newProjIsExternal = Boolean(newproj_pgroup_id !== local_pgroup_id);
 
 
 const tablefields = [
   {id: 'name', name: 'Name', type: 'str', multi: false},
   {id: 'datasets', name: '', help: 'Datasets', type: 'icon', icon: 'clipboard-list', multi: false, links: 'dset_ids', linkroute: '#/datasets'},
   {id: 'analyses', name: '', help: 'Analyses', type: 'icon', icon: 'cogs', links: 'ana_ids', linkroute: '#/analyses'},
-  {id: 'ptype', name: 'Type', type: 'str', multi: false},
+  {id: 'pgroup', name: 'Proj.Group', type: 'str', multi: false},
   {id: 'start', name: 'Registered', type: 'str', multi: false},
   {id: 'lastactive', name: 'Last active', type: 'str', multi: false},
   {id: 'actions', name: '', type: 'button', multi: true, confirm: ['close', 'phase out'], inputvalues: {'phase out': 'Expire in days (e.g. 60) - to cancel expiry, write 0 days'}},
@@ -127,7 +127,7 @@ async function purgeProject() {
 function cancelNewProject() {
   creatingNewProject = false;
   newproj_name = '';
-  newproj_ptype_id = local_ptype_id;
+  newproj_pgroup_id = local_pgroup_id;
   newproj_piname = '';
   newproj_newpiname = '';
   newproj_pi_id = '';
@@ -138,7 +138,7 @@ async function saveProject() {
   let postdata = {
     name: newproj_name,
     pi_id: newproj_pi_id,
-    ptype_id: newproj_ptype_id,
+    pgroup_id: newproj_pgroup_id,
     extref: newproj_extref,
   };
   if (newProjIsExternal && newproj_newpiname) {
@@ -207,8 +207,8 @@ async function mergeProjects() {
   <div class="field">
     <label class="label">Project type</label>
     <div class="select">
-      <select bind:value={newproj_ptype_id}>
-      {#each ptypes as {id, name}}
+      <select bind:value={newproj_pgroup_id}>
+      {#each pgroups as {id, name}}
         <option value={id}>{name}</option>
       {/each}
       </select>

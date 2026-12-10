@@ -38,7 +38,7 @@ let dsdate = initdata.date;
 // Project info
 let project_id = initdata.proj_id;
 let project_name = initdata.name;
-let ptype = initdata.ptype;
+let pgroup = initdata.pgroup;
 let pi_name = initdata.pi_name;
 let securityclass = initdata.secclass;
 let isExternal = initdata.isExternal;
@@ -108,7 +108,7 @@ async function project_selected() {
     const result = await getJSON(`/datasets/show/project/${newProjId}/`);
     newPiName = result.pi_name;
     newProjId = result.id;
-    newPtype = result.ptype_name;
+    newPtype = result.pgroup_name;
     newExperiments = result.experiments;
     newProjName= result.name;
     for (let key in projsamples) { delete(projsamples[key]);};
@@ -133,7 +133,7 @@ function confirmDangerZoneEdit() {
     if (newProjId) {
       pi_name = newPiName;
       project_id = newProjId;
-      ptype = newPiName;
+      pgroup = newPiName;
       project_name = newProjName;
       experiments = newExperiments;
       dsinfo.experiment_id = '';
@@ -340,7 +340,7 @@ function showFiles() {
             <div>
               <span class="has-text-weight-bold">Project:</span>
               <span>{project_name}</span>
-              <span class="tag is-success is-small">{ptype}</span>
+              <span class="tag is-success is-small">{pgroup}</span>
             </div>
             <div><span class="has-text-weight-bold">PI:</span> {pi_name}</div>
             <div>

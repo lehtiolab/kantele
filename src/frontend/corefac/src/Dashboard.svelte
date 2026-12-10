@@ -78,7 +78,7 @@ async function getProjDetails(projid) {
 }
 const tablefields = [
   {id: 'name', name: 'Name', type: 'str', multi: false},
-  {id: 'ptype', name: 'Type', type: 'str', multi: false},
+  {id: 'pgroup', name: 'Type', type: 'str', multi: false},
   {id: 'dsets', name: 'Datasets', type: 'count', count: 'dset_ids', multi: false},
   {id: 'start', name: 'Registered', type: 'str', multi: false},
   {id: 'lastactive', name: 'Last active', type: 'str', multi: false},

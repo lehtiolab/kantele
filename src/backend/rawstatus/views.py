@@ -71,7 +71,7 @@ def import_external_data(request):
     proj = dsmodels.Project.objects.get(pk=settings.PX_PROJECT_ID)
     exp, created = dsmodels.Experiment.objects.get_or_create(name=req['dirname'], project_id=settings.PX_PROJECT_ID)
     dscreatedata = {'datatype_id': dsmodels.Datatype.get_quantprot_id(), 'prefrac_id': False,
-            'ptype_id': settings.LOCAL_PTYPE_ID}
+            'pgroup_id': settings.LOCAL_PTYPE_ID}
     date = timezone.now()
     for indset in req['dsets']:
         extprod = Producer.objects.get(pk=indset['instrument_id'])
@@ -1519,11 +1519,11 @@ def delete_file(request):
 
     elif hasattr(sfile.rawfile, 'datasetrawfile'):
         dset = dsmodels.Dataset.objects.filter(datasetrawfile__rawfile=sfile.rawfile).values('pk',
-                'runname__experiment__project__ptype_id', 'deleted').get()
+                'runname__experiment__project__pgroup_id', 'deleted').get()
         if sfloc_q.filter(sfile__mzmlfile__isnull=True) and not data.get('force'):
             return JsonResponse({'error': 'File is in a dataset, force delete, archive entire set, '
                 'or remove it from dataset first'}, status=402)
-        elif dsviews.check_ownership(request.user, dset['runname__experiment__project__ptype_id'],
+        elif dsviews.check_ownership(request.user, dset['runname__experiment__project__pgroup_id'],
                 dset['pk'], dset['deleted']):
             dset_id = dset['pk']
         else:

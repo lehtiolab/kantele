@@ -118,7 +118,7 @@ class BaseTest(TestCase):
         self.dtcompfiles = dm.DatatypeComponent.objects.create(datatype=self.dtype, component=dm.DatasetUIComponent.FILES)
         self.dtcompsamples = dm.DatatypeComponent.objects.create(datatype=self.dtype, component=dm.DatasetUIComponent.SAMPLES)
         qdt, _ = dm.Datatype.objects.get_or_create(name='Quantitative proteomics')
-        self.ptype = dm.ProjectTypeName.objects.create(name='testpt')
+        self.pgroup = dm.ProjectGroup.objects.create(name='testpt')
         self.pi = dm.PrincipalInvestigator.objects.create(name='testpi')
         self.prefrac = dm.Prefractionation.objects.create(name='prefractest')
         self.hirief = dm.HiriefRange.objects.create(start=3, end=10)
@@ -136,7 +136,7 @@ class BaseTest(TestCase):
         self.lfqt, _ = dm.QuantType.objects.get_or_create(name='labelfree', shortname='lf')
 
         # Project/dset on new storage
-        self.p1 = dm.Project.objects.create(name='p1', pi=self.pi, ptype=self.ptype)
+        self.p1 = dm.Project.objects.create(name='p1', pi=self.pi, pgroup=self.pgroup)
         self.projsam1 = dm.ProjectSample.objects.create(sample='sample1', project=self.p1)
         dm.SampleMaterial.objects.create(sample=self.projsam1, sampletype=self.samtype1)
         dm.SampleSpecies.objects.create(sample=self.projsam1, species=self.spec1)
@@ -208,7 +208,7 @@ class BaseTest(TestCase):
 
         # Project/dataset/files on old storage
         oldfn = 'raw1'
-        self.oldp = dm.Project.objects.create(name='oldp', pi=self.pi, ptype=self.ptype)
+        self.oldp = dm.Project.objects.create(name='oldp', pi=self.pi, pgroup=self.pgroup)
         self.projsam2 = dm.ProjectSample.objects.create(sample='sample2', project=self.oldp)
         dm.SampleMaterial.objects.create(sample=self.projsam2, sampletype=self.samtype2)
         dm.SampleSpecies.objects.create(sample=self.projsam2, species=self.spec2)

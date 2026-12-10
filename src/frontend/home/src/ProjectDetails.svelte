@@ -25,7 +25,7 @@ $: {
 async function updateProject() {
   const resp = await postJSON('/datasets/update/project/', {
     newname: newname, pi_id: proj.pi_id, newpiname: newpiname,
-    ptype_id: proj.ptype_id, extref: proj.extref, projid: proj.id});
+    pgroup_id: proj.pgroup_id, extref: proj.extref, projid: proj.id});
   if (!resp.ok) {
     const msg = `Something went wrong trying to rename the project: ${resp.error}`;
     notif.errors[msg] = 1;
@@ -89,15 +89,15 @@ onMount(async() => {
   <div class="field">
     <label class="label">Project type</label>
     <div class="select">
-      <select bind:value={proj.ptype_id}>
-      {#each ptypes as {id, name}}
+      <select bind:value={proj.pgroup_id}>
+      {#each pgroups as {id, name}}
         <option value={id}>{name}</option>
       {/each}
       </select>
     </div>
   </div>
 
-  {#if proj.ptype_id !== local_ptype_id}
+  {#if proj.pgroup_id !== local_pgroup_id}
   <div class="field is-grouped">
     <label class="label">External PI
     {#if newpiname}

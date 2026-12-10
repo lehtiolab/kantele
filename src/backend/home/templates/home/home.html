@@ -3,14 +3,14 @@
 {% load static %}
 
 {% block head %}
-  {{ ptypes | json_script:'all_ptypes'}}
-  {{ local_ptype_id | json_script:'local_ptype_id'}}
+  {{ pgroups | json_script:'all_pgroups'}}
+  {{ local_pgroup_id | json_script:'local_pgroup_id'}}
   {{ external_pis | json_script:'external_pis'}}
   <link rel='stylesheet' href='{% static "home/bundle.css" %}'>
   <script defer src='{% static "home/bundle.js" %}'></script>
   <script>
-    let ptypes = JSON.parse(document.getElementById('all_ptypes').textContent);
-    let local_ptype_id = JSON.parse(document.getElementById('local_ptype_id').textContent);
+    let pgroups = JSON.parse(document.getElementById('all_pgroups').textContent);
+    let local_pgroup_id = JSON.parse(document.getElementById('local_pgroup_id').textContent);
     let external_pis = JSON.parse(document.getElementById('external_pis').textContent);
   </script>
 {% endblock head %}

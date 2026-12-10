@@ -212,7 +212,7 @@ class SaveUpdateDatasetTest(BaseIntegrationTest):
         dm.RunName.objects.filter(experiment=self.exp1, name=fname).delete()
         resp = self.post_json(data={'dataset_id': self.ds.pk, 'project_id': self.p1.pk,
             'experiment_id': self.exp1.pk, 'runname': fname, 'datatype_id': self.dtype.pk,
-            'prefrac_id': False, 'ptype_id': self.ptype.pk,
+            'prefrac_id': False, 'pgroup_id': self.pgroup.pk,
             'storage_shares': [self.ssnewstore.pk],
             'secclass': 1, 'externalcontact': self.contact.email})
         self.assertEqual(resp.status_code, 403)
@@ -643,24 +643,24 @@ class UpdateProjectTest(BaseIntegrationTest):
         dm.DatasetOwner.objects.create(dataset=ds, user=otheruser)
         resp = self.cl.post(self.url, content_type='application/json',
                 data={'projid': self.p1.pk, 'newname': 'testnewp', 'pi_id': self.p1.pi_id,
-                    'ptype_id': self.p1.ptype_id, 'extref': self.p1.externalref, 'newpiname': ''})
+                    'pgroup_id': self.p1.pgroup_id, 'extref': self.p1.externalref, 'newpiname': ''})
         self.assertEqual(resp.status_code, 403)
 
     def test_id_name_fails(self):
         resp = self.cl.post(self.url, content_type='application/json',
                 data={'projid': self.p1.pk+1000, 'newname': 'testnewp', 'pi_id': self.p1.pi_id,
-                    'ptype_id': self.p1.ptype_id, 'extref': self.p1.externalref, 'newpiname': ''})
+                    'pgroup_id': self.p1.pgroup_id, 'extref': self.p1.externalref, 'newpiname': ''})
         self.assertEqual(resp.status_code, 404)
         resp = self.cl.post(self.url, content_type='application/json',
                 data={'projid': self.p1.pk, 'newname': 'testnewp with spaces', 'pi_id': self.p1.pi_id,
-                    'ptype_id': self.p1.ptype_id, 'extref': self.p1.externalref, 'newpiname': ''})
+                    'pgroup_id': self.p1.pgroup_id, 'extref': self.p1.externalref, 'newpiname': ''})
         self.assertEqual(resp.status_code, 403)
         self.assertIn(f'cannot contain characters except {settings.ALLOWED_PROJEXPRUN_CHARS}',
                 json.loads(resp.content)['error'])
-        oldp = dm.Project.objects.create(name='project to rename', pi=self.pi, ptype=self.ptype)
+        oldp = dm.Project.objects.create(name='project to rename', pi=self.pi, pgroup=self.pgroup)
         resp = self.cl.post(self.url, content_type='application/json',
                 data={'projid': self.oldp.pk, 'newname': self.p1.name, 'pi_id': self.p1.pi_id,
-                    'ptype_id': self.p1.ptype_id, 'extref': self.p1.externalref, 'newpiname': ''})
+                    'pgroup_id': self.p1.pgroup_id, 'extref': self.p1.externalref, 'newpiname': ''})
         self.assertEqual(resp.status_code, 403)
         self.assertIn(f'Cannot change name to existing name {self.p1.name}', resp.json()['error'])
         self.assertFalse(dm.ProjectLog.objects.exists())
@@ -670,7 +670,7 @@ class UpdateProjectTest(BaseIntegrationTest):
         self.assertEqual(dm.Project.objects.filter(name=newname).count(), 0)
         resp = self.cl.post(self.url, content_type='application/json',
                 data={'projid': self.p1.pk, 'newname': newname, 'pi_id': '',
-                    'ptype_id': self.p1.ptype_id, 'extref': 'updated ext ref',
+                    'pgroup_id': self.p1.pgroup_id, 'extref': 'updated ext ref',
                     'newpiname': 'new pi name'})
         self.assertEqual(resp.status_code, 200)
         self.assertTrue(dm.ProjectLog.objects.filter(message__startswith=f'User {self.user.id} updated project '
@@ -703,7 +703,7 @@ class UpdateProjectTest(BaseIntegrationTest):
         newpi = dm.PrincipalInvestigator.objects.create(name='new test pi updated')
         resp = self.cl.post(self.url, content_type='application/json',
                 data={'projid': self.p1.pk, 'newname': newname, 'pi_id': newpi.pk,
-                    'ptype_id': self.p1.ptype_id, 'extref': self.p1.externalref, 'newpiname': ''})
+                    'pgroup_id': self.p1.pgroup_id, 'extref': self.p1.externalref, 'newpiname': ''})
         self.assertEqual(resp.status_code, 200)
         new_loc = os.path.join(newname, self.exp1.name, self.dtype.name, self.run1.name)
         renamejobs = jm.Job.objects.filter(funcname='rename_dset_storage_loc',
@@ -766,7 +766,7 @@ class UpdateProjectTest(BaseIntegrationTest):
         self.f3raw.delete()
         resp = self.cl.post(self.url, content_type='application/json',
                 data={'projid': self.p1.pk, 'newname': newname, 'pi_id': self.p1.pi_id,
-                    'ptype_id': self.p1.ptype_id, 'extref': self.p1.externalref, 'newpiname': ''})
+                    'pgroup_id': self.p1.pgroup_id, 'extref': self.p1.externalref, 'newpiname': ''})
         self.assertEqual(resp.status_code, 200)
         self.assertTrue(dm.ProjectLog.objects.filter(message__startswith=f'User {self.user.id} updated project '
             f'from {self.p1.name} -> {newname}').exists())
@@ -1164,7 +1164,7 @@ class MergeProjectsTest(BaseTest):
     def setUp(self):
         super().setUp()
         # make projects
-        self.p2 = dm.Project.objects.create(name='p2', pi=self.pi, ptype=self.ptype)
+        self.p2 = dm.Project.objects.create(name='p2', pi=self.pi, pgroup=self.pgroup)
         self.exp2 = dm.Experiment.objects.create(name='e2', project=self.p2)
 
     def test_merge_fails(self):
