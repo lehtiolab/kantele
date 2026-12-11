@@ -3,7 +3,7 @@
 export let tabshow; 
 export let notif;
 
-export let tabs = ['Projects', 'Analyses', 'Datasets', 'Files', 'Jobs'];
+export let tabs = ['Projects', 'Analyses', 'Datasets', 'Files', 'Jobs', 'Project Groups'];
 
 </script>
 
@@ -36,7 +36,7 @@ export let tabs = ['Projects', 'Analyses', 'Datasets', 'Files', 'Jobs'];
     <ul>
       {#each tabs as tab}
       <li class={tabshow === tab ? 'is-active' : ''}>
-        <a href={`#/${tab.toLowerCase()}`}><span>{tab}</span></a>
+        <a href={`#/${tab.toLowerCase().replaceAll(' ', '')}`}><span>{tab}</span></a>
       </li>
       {/each}
     </ul>

@@ -90,6 +90,36 @@ def find_projects(userquery):
     return projects
 
 
+def find_project_groups(userquery):
+    searchterms = []
+    parsed_query = Q()
+    for q in [x for x in userquery.split(',') if x != '']:
+        match q.split(':'):
+            case ['from', date]:
+                if dt := parse_userquery(date, 'date'):
+                    parsed_query &= Q(registered__gte=dt)
+            case ['to', date]:
+                if dt := parse_userquery(date, 'date'):
+                    parsed_query &= Q(registered__lte=dt)
+            case ['name', name]:
+                parsed_query &= Q(name=name)
+            case ['active', yesno]:
+                parsed_query &= Q(active={'yes': True, 'true': True, 'no': False,
+                    'false': False}[yesno])
+            case ['user', username]:
+                parsed_query &= Q(userpgroup__user__username=username)
+            case _:
+                searchterms.append(q)
+    pgroups = dsmodels.ProjectGroup.objects.filter(parsed_query)
+    if searchterms:
+        freetextq = Q()
+        for term in searchterms:
+            subq |= Q(name__icontains=term)
+            freetextq &= subq
+        pgroups = pgroups.filter(freetextq)
+    return pgroups
+
+
 def find_datasets(userquery):
     searchterms = []
     parsed_query = Q()
@@ -173,6 +203,21 @@ def show_analyses(request):
         dbanalyses = user_ana | run_ana
     items, it_order = populate_analysis(dbanalyses.order_by('-date'), request.user)
     return JsonResponse({'items': items, 'order': it_order})
+
+
+@login_required
+@require_GET
+def show_project_groups(request):
+    if 'ids' in request.GET:
+        pids = request.GET['ids'].split(',')
+        dbpgroups = dsmodels.ProjectGroup.objects.filter(pk__in=pids)
+    elif userq := request.GET.get('q'):
+        dbpgroups = find_project_groups(userq)
+    else:
+        # all active projects
+        dbpgroups = dsmodels.ProjectGroup.objects.filter(active=True)
+    items, order = populate_pgroup(dbpgroups, request.user)
+    return JsonResponse({'items': items, 'order': order})
 
 
 @login_required
@@ -261,6 +306,27 @@ def show_files(request):
         # FIXME this is a very slow query
         dbfns = filemodels.StoredFile.objects.filter(regdate__gt=datetime.today() - timedelta(7), deleted=False)
     return JsonResponse(populate_files(dbfns))
+
+
+def populate_pgroup(dbpgroups, user):
+    pgroups, order = {}, []
+    for pgroup in dbpgroups.annotate(nrusers=Count('userpgroup', filter=Q(userpgroup__user__is_active=True))).values('pk', 'name', 'active', 'registered', 'nrusers'):
+        order.append(pgroup['pk'])
+        proj_q = dsmodels.Project.objects.filter(pgroup_id=pgroup['pk'])
+        pgroups[pgroup['pk']] = {
+            'id': pgroup['pk'],
+            'name': pgroup['name'],
+            'inactive': pgroup['active'] == False,
+            'start': datetime.strftime(pgroup['registered'], '%Y-%m-%d %H:%M'),
+            'proj_ids': [x['pk'] for x in proj_q.values('pk')],
+            'nrusers': pgroup['nrusers'],
+            'details': False,
+            'selected': False,
+            'actions': [],
+        }
+        #if pgroup['active']:
+        #    pgroups[pgroup['pk']]['actions'].extend(['new dataset', 'close', 'phase out'])
+    return pgroups, order
 
 
 def getxbytes(bytes, op=50):
@@ -604,6 +670,26 @@ def get_proj_info(request, proj_id):
     return JsonResponse(info)
 
 
+@login_required
+def get_pgroup_info(request, pgrp_id):
+    pgroup = dsmodels.ProjectGroup.objects.filter(pk=pgrp_id).values('pk', 'name',
+            'registered').get()
+    files = filemodels.StoredFile.objects.filter(mzmlfile__isnull=True,
+            rawfile__datasetrawfile__dataset__runname__experiment__project__pgroup_id=pgrp_id)
+    nr_files = files.values('filetype__name').annotate(ftcount=Count('filetype__name')).order_by()
+    dsets = dsmodels.Dataset.objects.filter(runname__experiment__project__pgroup_id=pgrp_id)
+    info = {'id': pgrp_id,
+            'members': {x['user_id']: x['user__username'] for x in dsmodels.UserPgroup.objects.filter(pgroup_id=pgrp_id).values('user_id', 'user__username')},
+            'allusers': {x.id: f'{x.first_name} {x.last_name}' for x in User.objects.filter(is_active=True)}, 
+            'stored_total_xbytes': getxbytes(files.aggregate(Sum('rawfile__size'))['rawfile__size__sum']),
+            'nrstoredfiles': {x['filetype__name']: x['ftcount'] for x in nr_files},
+            'name': pgroup['name'],
+            'regdate': datetime.strftime(pgroup['registered'], '%Y-%m-%d %H:%M'),
+            'nrdsets': dsets.count(),
+        }
+    return JsonResponse(info)
+
+
 def populate_dset(dbdsets, user):
     dsets = OrderedDict()
     dsjobmap = defaultdict(list)
@@ -642,6 +728,7 @@ def populate_dset(dbdsets, user):
             'lockstate': dset['locked'],
             'fn_ids': dsfiles_ids,
             'pgroup': dset['runname__experiment__project__pgroup__name'],
+            'pgroup_id': [dset['runname__experiment__project__pgroup_id']],
             'prefrac': False,
             'smallstatus': [],
         }
@@ -977,7 +1064,7 @@ def fetch_dset_details(dset):
     alldss = dsmodels.DatasetServer.objects.filter(dataset=dset, active=True,
             storageshare__function=filemodels.ShareFunction.RAWDATA).values('pk', 'storageshare_id')
     info = {'owners': {x.user_id: x.user.username for x in dset.datasetowner_set.select_related('user').all()},
-            'allowners': {x.id: '{} {}'.format(x.first_name, x.last_name) for x in User.objects.filter(is_active=True)}, 
+            'allowners': {x.id: f'{x.first_name} {x.last_name}' for x in User.objects.filter(is_active=True)}, 
             'storage_shares': [x['storageshare_id'] for x in alldss],
             'all_storlocs': {x.id: {'name': x.name, 'id': x.pk, 'description': x.description}
                 for x in filemodels.ServerShare.objects.filter(active=True,

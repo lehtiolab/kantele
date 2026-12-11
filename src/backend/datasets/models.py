@@ -15,10 +15,33 @@ class PrincipalInvestigator(models.Model):
 
 
 class ProjectGroup(models.Model):
-    # Local/research, corefac, consortiumABC, etc
-    # In future, this can be used for filtering in project reporting, as
-    # well as assigning if data is allowed on specific server
+    '''Project group which defines users allowed in that project.
+    E.g. Local/research, corefac, consortiumABC, etc
+    This will also limit where data of a given project can be stored, as well as
+    which analysis profiles can be used
+    '''
     name = models.TextField()
+    active = models.BooleanField(default=True)
+    registered = models.DateTimeField(auto_now_add=True)
+
+
+class UserPgroup(models.Model):
+    '''admin: can edit project group name, project shares,
+    project analysisprofiles, close projects of group.
+    Any member of Pgroup can create new projects in the group, and datasets
+    for a project.
+    Groups were all users need to start projects, like core facility,
+    can make all the pgroup users admin
+    '''
+    pgroup = models.ForeignKey(ProjectGroup, on_delete=models.CASCADE)
+    user = models.ForeignKey(User, on_delete=models.CASCADE)
+    admin = models.BooleanField(default=False)
+    # write: can edit datasets, create projects within this group, not edit them
+    #write = models.BooleanField(default=True)
+
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=['pgroup', 'user'], name='uni_userpgroup')]
 
 
 class Project(models.Model):

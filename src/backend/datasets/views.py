@@ -770,7 +770,7 @@ def populate_proj(dbprojs, user):
             anamax=Max('experiment__runname__dataset__datasetanalysis__analysis__date')
             ).annotate(greatdate=Greatest('dsmax', 'anamax')).order_by('-greatdate'
             ).values('pk', 'name', 'active', 'registered', 'pgroup__name', 'greatdate',
-                    'projectexpiry__active'):
+                    'pgroup_id', 'projectexpiry__active'):
         order.append(proj['pk'])
         dset_q = models.Dataset.objects.filter(runname__experiment__project_id=proj['pk'])
         projs[proj['pk']] = {
@@ -779,6 +779,7 @@ def populate_proj(dbprojs, user):
             'inactive': proj['active'] == False,
             'start': datetime.strftime(proj['registered'], '%Y-%m-%d %H:%M'),
             'pgroup': proj['pgroup__name'],
+            'pgroup_id': [proj['pgroup_id']],
             'dset_ids': [x['pk'] for x in dset_q.values('pk')],
             'ana_ids': [x['pk'] for x in am.Analysis.objects.filter(
                 datasetanalysis__dataset__in=dset_q).values('pk').distinct('pk')],
@@ -798,6 +799,32 @@ def get_prefrac_ids():
     return (models.Prefractionation.objects.get(name__icontains='hirief').id,
             models.Prefractionation.objects.get(name__icontains='high_pH').id)
             
+
+@login_required
+def change_pg_member(request):
+    data = json.loads(request.body.decode('utf-8'))
+    try:
+        pgroup = models.ProjectGroup.objects.filter(pk=data['pgroup_id']).values('pk').get()
+                #'runname__experiment__project_id', 'runname__experiment__project__pgroup_id').get()
+    except models.ProjectGroup.DoesNotExist:
+        return JsonResponse({'error': 'Something went wrong trying to change membership for that user'}, status=403)
+    # FIXME! who is allowed to do this?
+    #if not check_ownership(request.user, dset['runname__experiment__project__pgroup_id'], dset['pk'],
+    #        dset['deleted']):
+    #    return HttpResponseForbidden()
+    pgmem_q = models.UserPgroup.objects.filter(pgroup_id=pgroup['pk'])
+    print(pgmem_q.values('user_id'))
+    is_already_member_q = pgmem_q.filter(user_id=int(data['member']))
+    print(is_already_member_q)
+    if data['op'] == 'add':# and not is_already_owner:
+        newmember, cr = models.UserPgroup.objects.get_or_create(pgroup_id=pgroup['pk'], user_id=data['member'])
+        return JsonResponse({'result': 'ok'})
+    elif data['op'] == 'del' and is_already_member_q.exists() and pgmem_q.count() > 1:
+        is_already_member_q.delete()
+        return JsonResponse({'result': 'ok'})
+    else:
+        return JsonResponse({'result': 'error', 'message': 'Something went wrong trying to change membership'}, status=500)
+    
 
 @login_required
 def change_owners(request):
@@ -1161,6 +1188,32 @@ def update_project(request):
                         sfile__rawfile__datasetrawfile__dataset_id=dss.dataset_id).values('pk')]
             job = create_job('rename_dset_storage_loc', dss_id=dss.pk, sfloc_ids=renamesfl,
                     newpath=newstorloc)
+    return JsonResponse({})
+
+
+@login_required
+@require_POST
+def update_project_group(request):
+    """
+    Rename project group in database, jobs queued to move all data to new name
+    """
+    data = json.loads(request.body.decode('utf-8'))
+    try:
+        data['pgroup_id'], data['newname']
+    except KeyError:
+        return JsonResponse({'error': 'Please fill in the fields'}, status=400)
+    if not (pgroup_q := models.ProjectGroup.objects.filter(pk=data['pgroup_id'])):
+        return JsonResponse({'error': f'Project group with that ID does not exist in DB'}, status=404)
+    pgroup = pgroup_q.get()
+    # FIXME who is allowed?
+
+    # check if new project not already exist, and user have permission for all dsets
+    if models.ProjectGroup.objects.exclude(pk=data['pgroup_id']).filter(name=data['newname']).exists():
+        return JsonResponse({'error': f'Cannot change name to existing name {data["newname"]}'}, status=403)
+    elif not data['newname'] or is_invalid_proj_exp_runnames(data['newname']):
+        return JsonResponse({'error': f'Project group name cannot contain characters except {settings.ALLOWED_PROJEXPRUN_CHARS}'}, status=403)
+
+    proj_q.update(name=data['newname'])
     return JsonResponse({})
 
 

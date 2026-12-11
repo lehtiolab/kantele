@@ -3,6 +3,7 @@ import { onMount } from 'svelte';
 import { getJSON, postJSON } from '../../datasets/src/funcJSON.js'
 import { flashtime } from '../../util.js'
 import DetailBox from './DetailBox.svelte'
+import Owners from './Owners.svelte'
 import DynamicSelect from '../../datasets/src/DynamicSelect.svelte';
 import DatasetPipeline from '../../datasets/src/DatasetPipeline.svelte'
 
@@ -13,8 +14,9 @@ let refine_dbid;
 let new_storage_shares = {};
 
 let notif = {errors: {}, messages: {}};
-let dsets = {};
-let owner_to_add = Object.fromEntries(dsetIds.map(x => [x, false]));
+  // FIXME only one dsid, but it is a list. Refactor!
+let dsid = dsetIds[0];
+let dset;
 let replace_pwiz_id = Object.fromEntries(dsetIds.map(x => [x, false]));
 let refine_v_touse = Object.fromEntries(dsetIds.map(x => [x, false]));
 let pwstateColors = {
@@ -25,15 +27,7 @@ let pwstateColors = {
 
 // If user clicks new dataset, show that instead, run when dsetIds is updated:
 $: {
-  cleanFetchDetails(dsetIds);
-}
-
-function new_owners(allowners, oldowners) {
-  const difference = Object.keys(allowners).concat(Object.keys(oldowners)).reduce(function(r, cur) {
-    if (!r.delete(cur)) {
-      r.add(cur);
-    } return r}, new Set());
-  return Array.from(difference);
+  cleanFetchDetails(dsid);
 }
 
 async function convertDset(dsid, pwiz_id) {
@@ -42,7 +36,7 @@ async function convertDset(dsid, pwiz_id) {
     const msg = `Something went wrong trying to queue dataset mzML conversion: ${resp.error}`;
     showError(msg);
   } else {
-    cleanFetchDetails(dsetIds);
+    cleanFetchDetails(dsid);
     const msg = 'Queued dataset for mzML conversion';
     showError(msg);
   }
@@ -54,7 +48,7 @@ async function refineDset(dsid, wfid, dbid) {
     const msg = `Something went wrong trying to queue precursor refining: ${resp.error}`;
     showError(msg);
   } else {
-    cleanFetchDetails(dsetIds);
+    cleanFetchDetails(dsid);
     const msg = 'Queued dataset for mzML precursor refining';
     showError(msg);
   }
@@ -63,16 +57,16 @@ async function refineDset(dsid, wfid, dbid) {
 async function deleteMzmls(dsid, pwsets_id, force) {
   if (!force) {
     //pwiz.ask_force_delete = true;
-    dsets[dsid].pwiz_sets[pwsets_id].ask_force_delete = true;
-    setTimeout(() => { dsets[dsid].pwiz_sets[pwsets_id].ask_force_delete = false} , flashtime);
+    dset.pwiz_sets[pwsets_id].ask_force_delete = true;
+    setTimeout(() => { dset.pwiz_sets[pwsets_id].ask_force_delete = false} , flashtime);
   } else {
-    const pwiz = dsets[dsid].pwiz_sets[pwsets_id];
+    const pwiz = dset.pwiz_sets[pwsets_id];
     const resp = await postJSON('mzml/delete/', {dsid: dsid, pwiz_id: pwiz.id, refined: pwiz.refined});
     if (!resp.ok) {
       const msg = `Something went wrong trying to delete mzMLs: ${resp.error}`;
       showError(msg);
     } else {
-      cleanFetchDetails(dsetIds);
+      cleanFetchDetails(dsid);
       const msg = 'Queued deletion of mzMLs';
       showError(msg);
     }
@@ -88,32 +82,26 @@ async function changeOwner(dsid, owner, op) {
     const msg = `Something went wrong trying to change owner of the dataset: ${resp.error}`;
     showError(msg);
   } else {
-    fetchDetails([dsid]);
+    fetchDetails(dsid);
   }
-  owner_to_add[dsid] = false;
 }
 
-async function fetchDetails(dsetids) {
-  let fetchedDsets = {}
-  let fetchedStorages = {}
-  const tasks = dsetids.map(async dsetId => {
-    const resp = await getJSON(`/show/dataset/${dsetId}`);
-    if (!resp.ok) {
-      const msg = `Something went wrong fetching dataset info: ${resp.error}`;
-      showError(msg);
-    } else {
-      fetchedDsets[dsetId] = resp;
-      fetchedStorages[dsetId] = resp.storage_shares;
-    }
-  });
-  const result = await Promise.all(tasks);
-  dsets = Object.assign(dsets, fetchedDsets);
-  new_storage_shares = Object.assign({}, fetchedStorages);
+async function fetchDetails(dsid) {
+  let fetchedDsets;
+  let fetchedStorages
+  const resp = await getJSON(`/show/dataset/${dsid}`);
+  if (!resp.ok) {
+    const msg = `Something went wrong fetching dataset info: ${resp.error}`;
+    showError(msg);
+  } else {
+    dset = Object.assign({}, resp);
+    new_storage_shares = Object.assign({}, resp.storage_shares);
+  }
 }
 
-function cleanFetchDetails(dsetids) {
-  dsets = {};
-  fetchDetails(dsetids);
+function cleanFetchDetails(dsid) {
+  dset = false;
+  fetchDetails(dsid);
 }
 
 function showError(error) {
@@ -130,7 +118,7 @@ async function reactivateDset(dsid, share_ids) {
     const msg = `Something went wrong trying to change reactivate dataset: ${resp.error}`;
     showError(msg);
   } else {
-    fetchDetails([dsid]);
+    fetchDetails(dsid);
   }
 }
 
@@ -152,13 +140,13 @@ async function updateDsetStorage(dsid, share_ids) {
 
 
 onMount(async() => {
-  cleanFetchDetails(dsetIds);
+  cleanFetchDetails(dsid);
 });
 
 </script>
 
 <DetailBox notif={notif} closeWindow={closeWindow}>
-  {#each Object.entries(dsets) as [dsid, dset]}
+  {#if dset}
    <div class="has-text-weight-bold">Stored at:</div>
     {#if dset.storage_shares.length}
       <button class="button is-small" on:click={e => updateDsetStorage(dsid, new_storage_shares[dsid])}>Update storage</button>
@@ -178,8 +166,8 @@ onMount(async() => {
     <div class="column is-one-third">
 
       <div class="field">
-        {#each Object.entries(dset.nrstoredfiles) as fn}
-        <div>{fn[1]} stored files of type {fn[0]}</div>
+        {#each Object.entries(dset.nrstoredfiles) as fns}
+          <p> {fns[1]} files of type <span class="has-text-weight-bold">{fns[0]}</span> </p>
         {/each}
       </div>
 
@@ -198,31 +186,13 @@ onMount(async() => {
         {/each}
       </div>
 
-
-      <div class="has-text-weight-bold">Owners</div>
-      <div class="field is-grouped is-grouped-multiline">
-        {#each Object.entries(dset.owners) as [usrid, owner]}
-        <div class="control">
-          <div class="tags has-addons">
-            <span class="tag is-light">{owner}</span>
-            <a class="tag is-info is-delete" on:click={e => changeOwner(dsid, usrid, 'del')}></a>
-          </div>
-        </div>
-        {/each}
-      </div>
-      <div class="field">
-        <div class="control">
-          <div class="select">
-            <select bind:value={owner_to_add[dsid]} on:change={e => changeOwner(dsid, owner_to_add[dsid], 'add')}>
-              <option disabled value={false}>Add an owner</option>
-              {#each new_owners(dset.allowners, dset.owners) as newusrid}
-              <option value={newusrid}>{dset.allowners[newusrid]}</option>
-              {/each}
-            </select>
-          </div>
-        </div>
-      </div>
-
+    <Owners
+      title='Owners'
+      thing_id={dsid}
+      users={dset.owners}
+      allowners={dset.allowners}
+      changeOwner={changeOwner}
+    />
     </div>
     <div class="column is-two-thirds">
 
@@ -318,6 +288,6 @@ onMount(async() => {
     {/if}
   </div>
   {/if}
+{/if}
 
-  {/each}
 </DetailBox>

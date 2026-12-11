@@ -19,7 +19,7 @@ let detailsVisible = false;
 let purgeConfirm = false;
 
 const tablefields = [
-  {id: 'pgroup', name: 'Proj.Group', type: 'str', multi: false},
+  {id: 'pgroup', name: 'Proj.Group', type: 'str', multi: false, links: 'pgroup_id', linkroute: '#/projectgroups'},
   {id: 'lockstate', name: 'Locked', type: 'bool', multi: false},
   {id: 'storestate', name: 'Stored', type: 'tag', multi: false, links: 'fn_ids', linkroute: '#/files/'},
   {id: 'jobstate', name: '__hourglass-half', type: 'state', multi: true, links: 'jobids', linkroute: '#/jobs'},

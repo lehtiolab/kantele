@@ -32,7 +32,7 @@ const tablefields = [
   {id: 'name', name: 'Name', type: 'str', multi: false},
   {id: 'datasets', name: '', help: 'Datasets', type: 'icon', icon: 'clipboard-list', multi: false, links: 'dset_ids', linkroute: '#/datasets'},
   {id: 'analyses', name: '', help: 'Analyses', type: 'icon', icon: 'cogs', links: 'ana_ids', linkroute: '#/analyses'},
-  {id: 'pgroup', name: 'Proj.Group', type: 'str', multi: false},
+  {id: 'pgroup', name: 'Proj.Group', type: 'str', multi: false, links: 'pgroup_id', linkroute: '#/projectgroups'},
   {id: 'start', name: 'Registered', type: 'str', multi: false},
   {id: 'lastactive', name: 'Last active', type: 'str', multi: false},
   {id: 'actions', name: '', type: 'button', multi: true, confirm: ['close', 'phase out'], inputvalues: {'phase out': 'Expire in days (e.g. 60) - to cancel expiry, write 0 days'}},
