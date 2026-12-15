@@ -42,6 +42,8 @@ def home(request):
                # FIXME pgroups will be per user
                'pgroups': [{'name': x.name, 'id': x.id} for x in
                      dsmodels.ProjectGroup.objects.all()],
+               'staff': [{'name': f'{x["first_name"]} {x["last_name"]}', 'id': x['pk']} for x in
+                         User.objects.filter(is_staff=True).values('pk', 'first_name', 'last_name')],
                'local_pgroup_id': settings.LOCAL_PTYPE_ID,
               'external_pis': {x.id: {'name': x.name, 'id': x.id} for x in
                   dsmodels.PrincipalInvestigator.objects.all()},
@@ -310,12 +312,13 @@ def show_files(request):
 
 def populate_pgroup(dbpgroups, user):
     pgroups, order = {}, []
-    for pgroup in dbpgroups.annotate(nrusers=Count('userpgroup', filter=Q(userpgroup__user__is_active=True))).values('pk', 'name', 'active', 'registered', 'nrusers'):
+    for pgroup in dbpgroups.annotate(nrusers=Count('userpgroup', filter=Q(userpgroup__user__is_active=True))).values('pk', 'name', 'head__first_name', 'head__last_name', 'active', 'registered', 'nrusers'):
         order.append(pgroup['pk'])
         proj_q = dsmodels.Project.objects.filter(pgroup_id=pgroup['pk'])
         pgroups[pgroup['pk']] = {
             'id': pgroup['pk'],
             'name': pgroup['name'],
+            'head': f'{pgroup["head__first_name"]} {pgroup["head__last_name"]}',
             'inactive': pgroup['active'] == False,
             'start': datetime.strftime(pgroup['registered'], '%Y-%m-%d %H:%M'),
             'proj_ids': [x['pk'] for x in proj_q.values('pk')],
@@ -672,15 +675,20 @@ def get_proj_info(request, proj_id):
 
 @login_required
 def get_pgroup_info(request, pgrp_id):
-    pgroup = dsmodels.ProjectGroup.objects.filter(pk=pgrp_id).values('pk', 'name',
+    pgroup = dsmodels.ProjectGroup.objects.filter(pk=pgrp_id).values('pk', 'name', 'head_id',
             'registered').get()
     files = filemodels.StoredFile.objects.filter(mzmlfile__isnull=True,
             rawfile__datasetrawfile__dataset__runname__experiment__project__pgroup_id=pgrp_id)
     nr_files = files.values('filetype__name').annotate(ftcount=Count('filetype__name')).order_by()
     dsets = dsmodels.Dataset.objects.filter(runname__experiment__project__pgroup_id=pgrp_id)
     info = {'id': pgrp_id,
-            'members': {x['user_id']: x['user__username'] for x in dsmodels.UserPgroup.objects.filter(pgroup_id=pgrp_id).values('user_id', 'user__username')},
+            'members': {x['user_id']: {'name': x['user__username'],
+                        'special': 'admin' if x['admin'] else 'user',
+                        'specialcolor': 'is-warning' if x['admin'] else 'is-light'}
+                        for x in dsmodels.UserPgroup.objects.filter(pgroup_id=pgrp_id).values(
+                        'user_id', 'user__username', 'admin')},
             'allusers': {x.id: f'{x.first_name} {x.last_name}' for x in User.objects.filter(is_active=True)}, 
+            'head_id': pgroup['head_id'],
             'stored_total_xbytes': getxbytes(files.aggregate(Sum('rawfile__size'))['rawfile__size__sum']),
             'nrstoredfiles': {x['filetype__name']: x['ftcount'] for x in nr_files},
             'name': pgroup['name'],
@@ -1063,7 +1071,8 @@ def fetch_dset_details(dset):
     # FIXME add more datatypes and microscopy is hardcoded
     alldss = dsmodels.DatasetServer.objects.filter(dataset=dset, active=True,
             storageshare__function=filemodels.ShareFunction.RAWDATA).values('pk', 'storageshare_id')
-    info = {'owners': {x.user_id: x.user.username for x in dset.datasetowner_set.select_related('user').all()},
+    info = {'owners': {x.user_id: {'name': x.user.username, 'special': False}
+                       for x in dset.datasetowner_set.select_related('user').all()},
             'allowners': {x.id: f'{x.first_name} {x.last_name}' for x in User.objects.filter(is_active=True)}, 
             'storage_shares': [x['storageshare_id'] for x in alldss],
             'all_storlocs': {x.id: {'name': x.name, 'id': x.pk, 'description': x.description}

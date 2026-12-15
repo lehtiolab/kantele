@@ -1,9 +1,10 @@
 <script>
-  let owner_to_add;
+  let owner_to_add = false;
   export let title;
   export let thing_id;
   export let users;
   export let changeOwner;
+  export let specialOwner;
   export let allowners;
 
 function new_owners(allowners, oldowners) {
@@ -23,8 +24,13 @@ function new_owners(allowners, oldowners) {
     {#each Object.entries(users) as [usrid, owner]}
     <div class="control">
       <div class="tags has-addons">
-        <span class="tag is-light">{owner}</span>
+        <span class="tag is-light">{owner.name}</span>
         <a class="tag is-info is-delete" on:click={e => changeOwner(thing_id, usrid, 'del')}></a>
+
+        {#if owner.special}
+        <a class="tag {owner.specialcolor}" on:click={e => specialOwner(thing_id, usrid)}>{owner.special}</a>
+        {/if}
+
       </div>
     </div>
     {/each}

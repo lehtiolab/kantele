@@ -19,20 +19,16 @@ let addItem;
 let purgeConfirm;
 let creatingNewProjectGroup = false;
 
-let newproj_name;
-let newproj_pgroup_id = local_pgroup_id;
-let newproj_piname;
-let newproj_newpiname = '';
-let newproj_pi_id = '';
-let newproj_extref = '';
+let newpg_name;
+let newpg_head_id;
 let projects;
-$: newProjIsExternal = Boolean(newproj_pgroup_id !== local_pgroup_id);
 
 
 const tablefields = [
   {id: 'name', name: 'Name', type: 'str', multi: false},
   {id: 'projects', name: '', help: 'Projects', type: 'icon', icon: 'project-diagram', links: 'proj_ids', linkroute: '#/projects'},
   {id: 'start', name: 'Registered', type: 'str', multi: false},
+  {id: 'head', name: 'Responsible', type: 'str', multi: false},
   {id: 'nrusers', name: 'Nr active users', type: 'str', multi: false},
   {id: 'actions', name: '', type: 'button', multi: true, confirm: []},
 ];
@@ -70,7 +66,7 @@ function setConfirm() {
   setTimeout(() => { purgeConfirm = false} , flashtime);
 }
 
-async function getProjDetails(projid) {
+async function getPgroupDetails(projid) {
   const resp = await getJSON(`/show/pgroup/${projid}`);
   let txt =  `
     <p><span class="has-text-weight-bold">Storage amount: </span> ${resp.stored_total_xbytes}</p>
@@ -102,65 +98,32 @@ async function archiveProject() {
   projects = projects;
 }
 
-async function purgeProject() {
-  for (let projid of selectedProjs) {
-    await treatItems('datasets/purge/project/', 'project', 'purging', projid, notif);
-  }
-  updateNotif();
-  projects = projects;
-}
 
 function cancelNewProjectGroup() {
   creatingNewProjectGroup = false;
-  newproj_name = '';
-  newproj_pgroup_id = local_pgroup_id;
-  newproj_piname = '';
-  newproj_newpiname = '';
-  newproj_pi_id = '';
-  newproj_extref = '';
+  newpg_name = '';
+  newpg_head_id = false;
 }
 
-async function saveProjectGroup() {
+async function newProjectGroup() {
   let postdata = {
     name: newproj_name,
-    pi_id: newproj_pi_id,
-    pgroup_id: newproj_pgroup_id,
-    extref: newproj_extref,
+    head_id: newpg_head_id,
   };
-  if (newProjIsExternal && newproj_newpiname) {
-    postdata.newpiname = newproj_newpiname;
-  }
-  const resp = await postJSON('datasets/save/project/', postdata);
+  const resp = await postJSON('datasets/save/pgroup/', postdata);
   if (!resp.ok) {
     const msg = resp.error;
     notif.errors[msg] = 1;
     setTimeout(function(msg) { notif.errors[msg] = 0 } , flashtime, msg);
   } else {
     addItem(resp.project)
-    cancelNewProject();
-  }
-
-}
-
-async function mergeProjects() {
-  const resp = await postJSON('datasets/merge/projects/', {
-    projids: selectedProjs,
-  });
-  if (!resp.ok) {
-    const msg = `Something went wrong trying to rename the file: ${resp.error}`;
-    notif.errors[msg] = 1;
-    setTimeout(function(msg) { notif.errors[msg] = 0 } , flashtime, msg);
-  } else {
-    projects[fnid].filename = newname;
-    const msg = `Queued file for renaming to ${newname}`;
-    notif.messages[msg] = 1;
-    setTimeout(function(msg) { notif.messages[msg] = 0 } , flashtime, msg);
+    cancelNewProjectGroup();
   }
 }
 
 </script>
 
-<Tabs tabshow="Projects" notif={notif} />
+<Tabs tabshow="Project Groups" notif={notif} />
 
 <a class="button is-small" title="New project group" on:click={e => creatingNewProjectGroup = true}>New project group</a>
 
@@ -170,10 +133,22 @@ async function mergeProjects() {
   <button on:click={cancelNewProjectGroup} class="button is-small is-danger">Cancel</button>
   </h5>
   <div class="field">
-  <input class="input" bind:value={newproj_name} type="text" placeholder="Project group name"> 
+  <input class="input" bind:value={newpg_name} type="text" placeholder="Project group name"> 
   </div>
 
-  <button class="button is-success" on:click={saveProjectGroup}>Save</button>
+  <div class="field">
+    <label class="label">Project group head</label>
+    <div class="select">
+      <select bind:value={newpg_head_id}>
+      {#each staff as {id, name}}
+        <option value={id}>{name}</option>
+      {/each}
+      </select>
+    </div>
+  </div>
+  <p class="is-size-7">Only PI users and admin can create project groups</p>
+
+  <button class="button is-success" on:click={newProjectGroup}>Save</button>
 </div>
 {/if}
 
@@ -186,7 +161,7 @@ async function mergeProjects() {
   findUrl="/show/pgroups"
   defaultQ="active:true "
   search_examples="type:cf, from:2025, to:20250801, from:202504, active:true/false/yes/no, expiring:true/..., user:username"
-  getdetails={getProjDetails}
+  getdetails={getPgroupDetails}
   fixedbuttons={fixedbuttons}
   fields={tablefields}
   inactive={inactive}

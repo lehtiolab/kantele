@@ -23,6 +23,41 @@ class ProjectGroup(models.Model):
     name = models.TextField()
     active = models.BooleanField(default=True)
     registered = models.DateTimeField(auto_now_add=True)
+    head = models.ForeignKey(User, on_delete=models.PROTECT)
+
+    def validate_change(self, *, user):
+        '''Check if user is allowed to change project group, and that name and head
+        are correct
+        '''
+        samename = ProjectGroup.objects.filter(name=self.name)
+
+        # existing pgroup, has an id:
+        if self.pk:
+            if not (UserPgroup.objects.filter(pgroup=self, user=user, admin=True).exists() or
+                    self.head == user or user.is_superuser):
+                return 'You are not authorized to change the project group', 
+
+            # check if project group name not already exist
+            elif samename.exclude(pk=self.pk):
+                return f'Cannot change name to existing name {self.name}'
+
+        # new pgroup
+        else:
+            if not (user.is_staff or user.is_superuser):
+                return f'Must be staff user (PI) to create project groups'
+
+            # check if project group name not already exist
+            elif samename:
+                return f'Cannot change name to existing name {self.name}'
+        
+        # head change or new pgroup:
+        if not User.objects.filter(pk=self.head_id, is_staff=True, is_active=True):
+            return 'Cannot make that user head of project group'
+
+        elif not self.name:
+            return 'Project group name cannot be empty'
+
+        return False
 
 
 class UserPgroup(models.Model):

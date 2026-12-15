@@ -21,8 +21,8 @@ $: {
 }
 
 async function updateProjectGroup() {
-  const resp = await postJSON('/datasets/update/pgroup/', {
-    newname: newname, pgroup_id: pgroup.id});
+  const resp = await postJSON('/datasets/save/pgroup/', {
+    newname: newname, pgroup_id: pgroup.id, head_id: pgroup.head_id});
   if (!resp.ok) {
     const msg = `Something went wrong trying to rename the project: ${resp.error}`;
     notif.errors[msg] = 1;
@@ -42,7 +42,21 @@ async function changeMember(pgid, member, op) {
     'op': op,
     'member': member});
   if (!resp.ok) {
-    const msg = `Something went wrong trying to change owner of the dataset: ${resp.error}`;
+    const msg = `Something went wrong trying to change group member: ${resp.error}`;
+    showError(msg);
+  } else {
+    fetchDetails(pgid);
+  }
+}
+
+
+async function adminMember(pgid, member, op) {
+  const resp = await postJSON('datasets/save/pgmember/', {
+    pgroup_id: pgid, 
+    op: 'admin',
+    member: member});
+  if (!resp.ok) {
+    const msg = `Something went wrong trying to make group member admin: ${resp.error}`;
     showError(msg);
   } else {
     fetchDetails(pgid);
@@ -75,7 +89,6 @@ onMount(async() => {
 
 <DetailBox notif={notif} closeWindow={closeWindow}>
   {#if pgroup}
-  <p><span class="has-text-weight-bold">Name: </span>{pgroup.name}</p>
   <p><span class="has-text-weight-bold">Registered: </span>{pgroup.regdate}</p>
   <p><span class="has-text-weight-bold"># datasets: </span>{pgroup.nrdsets}</p>
   <p><span class="has-text-weight-bold">Stored amount: </span>{pgroup.stored_total_xbytes}</p>
@@ -87,7 +100,7 @@ onMount(async() => {
   {/each}
   <hr>
   
-  <h5 class="title is-5">Change name
+  <h5 class="title is-5">Edit project group
       <button on:click={updateProjectGroup} class="button is-small is-danger">Update</button>
   </h5>
   <div class="field is-grouped">
@@ -96,13 +109,28 @@ onMount(async() => {
     </p>
   </div>
 
+  <div class="field">
+    <label class="label">Project group head</label>
+    <div class="select">
+      <select bind:value={pgroup.head_id}>
+      {#each staff as {id, name}}
+        <option value={id}>{name}</option>
+      {/each}
+      </select>
+    </div>
+  </div>
+
     <Owners
       title='Members'
       thing_id={pgid}
       users={pgroup.members}
       allowners={pgroup.allusers}
       changeOwner={changeMember}
+      specialOwner={adminMember}
     />
+
+  <p class="is-size-7">User members can create datasets, use storages/analysis connected to this project group</p>
+  <p class="is-size-7">Admin members can make other users member of this group, edit this group, create projects</p>
   <hr />
 
   {/if}

@@ -205,7 +205,7 @@ async function mergeProjects() {
   </div>
 
   <div class="field">
-    <label class="label">Project type</label>
+    <label class="label">Project group</label>
     <div class="select">
       <select bind:value={newproj_pgroup_id}>
       {#each pgroups as {id, name}}
