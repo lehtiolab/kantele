@@ -74,10 +74,48 @@ class UserPgroup(models.Model):
     # write: can edit datasets, create projects within this group, not edit them
     #write = models.BooleanField(default=True)
 
-
     class Meta:
         constraints = [models.UniqueConstraint(fields=['pgroup', 'user'], name='uni_userpgroup')]
 
+    @classmethod
+    def dataset_backup_permission(cls, pgroup_id, user, dsid):
+        pg_q = cls.objects.filter(pgroup_id=pgroup_id, user=user)
+        if pg_q.filter(admin=True).exists():
+            return True
+        elif pg_q and DatasetOwner.objects.filter(dataset_id=dsid, user=user):
+            return True
+        elif user.is_superuser:
+            return True
+        else:
+            return False
+
+    @classmethod
+    def dataset_save_permission(cls, pgroup_id, user, dsid):
+        '''Admins and dset owners can change dataset and save, and add/delete owners
+        '''
+        pg_q = cls.objects.filter(pgroup_id=pgroup_id, user=user)
+        if pg_q.filter(admin=True).exists():
+            return True
+        elif pg_q and DatasetOwner.objects.filter(dataset_id=dsid, user=user):
+            return True
+        elif user.is_superuser:
+            return True
+        else:
+            return False
+
+    @classmethod
+    def dataset_storage_mzmlconvert_change(cls, pgroup_id, user):
+        if user.is_superuser:
+            return True
+        return cls.objects.filter(pgroup_id=pgroup_id, user=user).exists()
+
+    @classmethod
+    def project_save_permission(cls, pgroup_id, user):
+        '''Admins can create, edit, close, and merge projects'''
+        if user.is_superuser:
+            return True
+        return cls.objects.filter(pgroup_id=pgroup_id, user=user, admin=True).exists()
+    
 
 class Project(models.Model):
     name = models.TextField(unique=True)

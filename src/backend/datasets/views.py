@@ -57,8 +57,8 @@ def show_dataset(request, dataset_id):
                 'date', 'securityclass').get()
     except models.Dataset.DoesNotExist:
         return HttpResponseNotFound()
-    is_owner = check_ownership(request.user, dset['runname__experiment__project__pgroup_id'],
-            dset['pk'], dset['deleted'])
+    is_owner = models.UserPgroup.dataset_save_permission(
+            dset['runname__experiment__project__pgroup_id'], request.user, dset['pk'])
     context = get_dset_context(dset['runname__experiment__project_id'])
     context.update({'dataset_id': dataset_id, 'is_owner': json.dumps(is_owner)})
     context['initdata'].update({'secclass': dset['securityclass'],
@@ -688,6 +688,10 @@ def save_storage_shares(request):
     data = json.loads(request.body.decode('utf-8'))
     dset = models.Dataset.objects.filter(pk=data['dataset_id']).select_related(
         'runname__experiment__project', 'datatype').get()
+    if models.UserPgroup.dataset_storage_mzmlconvert_change(
+            dset.runname.experiment.project.pgroup_id, request.user).exists():
+        return JsonResponse({'msg': 'You dont have permission to change the dataset storage shares'},
+                            status=403)
     pfds = dset.prefractionationdataset if hasattr(dset, 'prefractionationdataset') else False
     prefrac = pfds.prefractionation if pfds else False
     hrrange = pfds.hiriefdataset.hirief if hasattr(pfds, 'hiriefdataset') else False
@@ -738,6 +742,9 @@ def save_new_project(request):
         return JsonResponse({'error': 'Please fill in the fields'}, status=400)
 
     newpiname = False
+    if not models.UserPgroup.project_save_permission(data['pgroup_id'], request.user):
+        return JsonResponse({'error': 'You do not have the rights to create a new project'},
+                            status=403)
     if is_invalid_proj_exp_runnames(data['name']):
         return JsonResponse({'error': f'Project name cannot contain characters except {settings.ALLOWED_PROJEXPRUN_CHARS}'}, status=403)
     elif data['pgroup_id'] == settings.LOCAL_PTYPE_ID:
@@ -788,9 +795,10 @@ def populate_proj(dbprojs, user):
             'lastactive': datetime.strftime(proj['greatdate'], '%Y-%m-%d %H:%M') if proj['greatdate'] else '-',
             'actions': [],
         }
-        if proj['active']:
+        if proj['active'] and (models.UserPgroup.objects.filter(user=user) or user.is_superuser):
             projs[proj['pk']]['actions'].extend(['new dataset', 'close', 'phase out'])
-        elif proj['projectexpiry__active']:
+        elif proj['projectexpiry__active'] and (models.UserPgroup.objects.filter(user=user) or
+                    user.is_superuser):
             projs[proj['pk']]['actions'].append('phase out')
     return projs, order
 
@@ -839,9 +847,11 @@ def change_owners(request):
     except models.Dataset.DoesNotExist:
         print('change_owners could not find dataset with that ID {}'.format(data['dataset_id']))
         return JsonResponse({'error': 'Something went wrong trying to change ownership for that dataset'}, status=403)
-    if not check_ownership(request.user, dset['runname__experiment__project__pgroup_id'], dset['pk'],
-            dset['deleted']):
-        return HttpResponseForbidden()
+    # Check if user allowed, deleted dataset can also change ownerships
+    if not models.UserPgroup.dataset_save_permission(dset['runname__experiment__project__pgroup_id'],
+                request.user, dset['pk']):
+        return JsonResponse({'result': 'error', 'message': 'You are not allowed to change ownership'
+                             ' on this dataset'}, status=403)
     dsownq = models.DatasetOwner.objects.filter(dataset_id=dset['pk'])
     is_already_ownerq = dsownq.filter(user_id=data['owner'])
     is_already_owner = is_already_ownerq.exists()
@@ -861,33 +871,8 @@ def change_owners(request):
         return JsonResponse({'result': 'error', 'message': 'Something went wrong trying to change ownership'}, status=500)
     
 
-def get_dataset_owners_ids(dset):
-    return [x.user.id for x in dset.datasetowner_set.all()]
-
-
-def check_ownership(user, pgroup_id, dsid, deleted):
-    """
-    Ownership is OK if:
-    - User is staff OR
-    - dataset is not deleted AND (user is dset owner OR dset is CF and user has CF admin rights)
-    """
-    if deleted and not user.is_staff:
-        return False
-    elif user.is_staff or user.id in [x['user_id'] for x in models.DatasetOwner.objects.filter(
-            dataset_id=dsid).values('user_id')]:
-        return True
-    elif pgroup_id == settings.LOCAL_PTYPE_ID:
-        return False
-    else:
-        try:
-            models.UserPtype.objects.get(pgroup_id=pgroup_id, user_id=user.id)
-        except models.UserPtype.DoesNotExist:
-            return False
-    return True
-
-
 def check_save_permission(dset_id, logged_in_user, action=False):
-    '''Only datasets which are not deleted can be saved, and a check_ownership is done,
+    '''Only datasets which are not deleted can be saved, and a permission check is done,
     return (False, 200) if ok,
     return e.g. ('errmsg', 403) if not ok
     '''
@@ -903,8 +888,8 @@ def check_save_permission(dset_id, logged_in_user, action=False):
 
     ds = dsq.filter(locked=action == 'unlock').values('deleted',
             'runname__experiment__project__pgroup_id').get()
-    if check_ownership(logged_in_user, ds['runname__experiment__project__pgroup_id'], dset_id,
-            deleted=ds['deleted']):
+    if models.UserPgroup.dataset_save_permission(ds['runname__experiment__project__pgroup_id'],
+                logged_in_user, dset_id):
         return (False, 200)
     else:
         return ('You are not authorized to edit this dataset', 403)
@@ -981,11 +966,10 @@ def close_project(request):
             project__active=False)
     if not proj_active_q and (not expiry_q or not data['expires_in_days']):
         return JsonResponse({'state': 'error', 'error': 'Project is already closed, purged or never existed'}, status=400)
-    # Retiring a project is only allowed if user owns ALL datasets in project or is staff
-    dsetowners = models.DatasetOwner.objects.filter(dataset__runname__experiment__project_id=data['item_id'], dataset__purged=False).select_related('dataset')
-    if dsetowners.filter(user=request.user).count() != dsetowners.distinct('dataset').count() and not request.user.is_staff:
-        return JsonResponse({'state': 'error', 'error': 'User has no permission to update this project, does not own all datasets in project'}, status=403)
-
+    if not models.UserPgroup.project_save_permission(
+            projquery.values('pgroup_id').get()['pgroup_id'], request.user):
+        return JsonResponse({'error': 'You do not have rights to close this project',
+                             'state': 'error'}, status=403)
     proj_active = False
     if expirydays := data['expires_in_days']:
         try:
@@ -1015,8 +999,8 @@ def close_project(request):
         # Only do this for open projects, not when it is under expiry
         # Cold store all datasets, delete them from active
         result = {'errormsgs': []}
-        for dso in dsetowners.distinct('dataset'):
-            archived = archive_and_delete_dataset(dso.dataset)
+        for dset in models.Dataset.objects.filter(runname__experiment__project_id=data['item_id'], deleted=False):
+            archived = archive_and_delete_dataset(dset)
             if archived['state'] == 'error' and not archived.get('close_project'):
                 result.update({'state': 'error', 'error': 'Not all datasets could be updated.'})
                 result['errormsgs'].append(archived['error'])
@@ -1063,14 +1047,15 @@ def merge_projects(request):
             'project(s) you have passed exist in the system, possibly project ' 
             'input is out of date?'}, status=400)
     qpid = models.Datatype.get_quantprot_id()
+    for proj in projs:
+        if not models.UserPgroup.project_save_permission(proj.pgroup_id, request.user):
+            return JsonResponse({'error': 'You do not have the rights to merge these projects'},
+                                status=403)
+
     for proj in projs[1:]:
         # Refresh oldexps with every merged project
         oldexps = {x.name: x for x in projs[0].experiment_set.all()}
         dsshare_upds, dsshare_jobs = [], []
-        for dset in  models.Dataset.objects.filter(runname__experiment__project=proj).values(
-                'pk', 'deleted'):
-            if not check_ownership(request.user, proj.pgroup_id, dset['pk'], dset['deleted']):
-                return JsonResponse({'error': f'You do not have the rights to move all datasets in project {proj.name}'}, status=403)
         for exp in proj.experiment_set.all():
             runnames_pks = [x.pk for x in exp.runname_set.all()]
             runnames = models.RunName.objects.filter(pk__in=runnames_pks)
@@ -1157,7 +1142,8 @@ def update_project(request):
     if not (proj_q := models.Project.objects.filter(pk=data['projid'])):
         return JsonResponse({'error': f'Project with that ID does not exist in DB'}, status=404)
     proj = models.Project.objects.get(pk=data['projid'])
-
+    if not models.UserPgroup.project_save_permission(proj.pgroup_id, request.user):
+        return JsonResponse({'error': 'You do not have the rights to save this project'}, status=403)
     # check if new project not already exist, and user have permission for all dsets
     if models.Project.objects.exclude(pk=data['projid']).filter(name=data['newname']).exists():
         return JsonResponse({'error': f'Cannot change name to existing name {data["newname"]}'}, status=403)
@@ -1168,10 +1154,6 @@ def update_project(request):
     elif not (pi_id := data['pi_id']) and data['newpiname']:
         pi_id = models.PrincipalInvestigator.objects.create(name=data['newpiname']).pk
 
-    for dset in models.Dataset.objects.filter(runname__experiment__project_id=data['projid']
-            ).values('pk', 'deleted'):
-        if not check_ownership(request.user, proj.pgroup_id, dset['pk'], dset['deleted']):
-            return JsonResponse({'error': f'You do not have the rights to change all datasets in this project'}, status=403)
     models.ProjectLog.objects.create(project=proj, level=models.ProjLogLevels.INFO,
             message=f'User {request.user.id} updated project from {proj.name} -> {data["newname"]}, '
             f'project type: {proj.pgroup_id} -> {data["pgroup_id"]}, PI: {proj.pi_id} -> {data["pi_id"]}, '
@@ -1295,12 +1277,16 @@ def purge_project(request):
     projquery = models.Project.objects.filter(pk=data['item_id'], active=False)
     if not projquery:
         return JsonResponse({'state': 'error', 'error': 'Project does not exist or is still active'}, status=403)
-    dsetowners = models.DatasetOwner.objects.filter(dataset__runname__experiment__project_id=data['item_id'], dataset__purged=False).select_related('dataset')
-    if not request.user.is_staff:
-        return JsonResponse({'state': 'error', 'error': 'User has no permission to purge this project, must be staff'}, status=403)
+    #dsetowners = models.DatasetOwner.objects.filter(dataset__runname__experiment__project_id=data['item_id'], dataset__purged=False).select_related('dataset')
+    #if not request.user.is_staff:
+    #    return JsonResponse({'state': 'error', 'error': 'User has no permission to purge this project, must be staff'}, status=403)
+    if not models.UserPgroup.project_save_permission(
+            projquery.values('pgroup_id').get()['pgroup_id'], request.user):
+        return JsonResponse({'state': 'error', 'error': 'You do not have permission to purge this '
+            'project'}, status=403)
     result = {'errormsgs': []}
-    for dso in dsetowners.distinct('dataset'):
-        purged = delete_dataset_from_cold(dso.dataset)
+    for dset in models.Dataset.objects.filter(runname__experiment__project_id=data['item_id']):
+        purged = delete_dataset_from_cold(dset)
         if purged['state'] == 'error':
             result.update({'state': 'error', 'error': 'Not all project datasets could be purged'})
             result['errormsgs'].append(purged['error'])
@@ -1491,16 +1477,18 @@ def reactivate_dataset(dset, share_ids, project, experiment, dtype, prefrac, hrr
 
 
 @login_required
+@require_POST
 def move_dataset_cold(request):
     '''Calls archive_and_delete_dataset (shared with project -> cold) to remove
     dataset from all active storage after (if needed) backing it up'''
     data = json.loads(request.body.decode('utf-8'))
     try:
         dset = models.Dataset.objects.select_related('runname__experiment__project').get(pk=data['item_id'])
-    except models.Dataset.DoesNotExist:
+        pgid = models.ProjectGroup.objects.filter(project__experiment__runname__dataset=dset
+                ).values('pk').get()['pk']
+    except (models.Dataset.DoesNotExist, models.ProjectGroup.DoesNotExist):
         return JsonResponse({'error': 'Dataset does not exist'}, status=403)
-    if not check_ownership(request.user, dset.runname.experiment.project.pgroup_id, dset.pk,
-            dset.deleted):
+    if not models.UserPgroup.dataset_backup_permission(pgid, request.user, dset.pk):
         return JsonResponse({'error': 'Cannot archive dataset, no permission for user'}, status=403)
     archived = archive_and_delete_dataset(dset)
     if archived['state'] == 'error':
@@ -1513,6 +1501,7 @@ def move_dataset_cold(request):
 
 
 @login_required
+@require_POST
 def move_dataset_active(request):
     '''Calls reactivate_dataset (shared with currently disabled
     reactivate project endpoint) to move a dataset from backup
@@ -1523,18 +1512,9 @@ def move_dataset_active(request):
             'prefractionationdataset__prefractionation').get(pk=data['dataset_id'])
     except models.Dataset.DoesNotExist:
         return JsonResponse({'error': 'Dataset does not exist'}, status=403)
-    # check_ownership without deleted demand:
-    pt_id = dset.runname.experiment.project.pgroup_id 
-    if request.user.id in get_dataset_owners_ids(dset) or request.user.is_staff:
-        pass
-    elif pt_id == settings.LOCAL_PTYPE_ID:
+    pgid = dset.runname.experiment.project.pgroup_id
+    if not models.UserPgroup.dataset_backup_permission(pgid, request.user, data['dataset_id']):
         return JsonResponse({'error': 'Cannot reactivate dataset, no permission for user'}, status=403)
-    else:
-        try:
-            models.UserPtype.objects.get(pgroup_id=pt_id, user_id=request.user.id)
-        except models.UserPtype.DoesNotExist:
-            return JsonResponse({'error': 'Cannot reactivate dataset, no permission for user'}, status=403)
-    
     prefrac = dset.prefractionationdataset.prefractionation if hasattr(dset, 'prefractionationdataset') else False
     hrrange = prefrac.hiriefdataset if prefrac and hasattr(prefrac, 'hiriefdataset') else False
     reactivated_msg = reactivate_dataset(dset, data['storage_shares'],
@@ -1568,6 +1548,7 @@ def delete_dataset_from_cold(dset):
 
 
 @login_required
+@require_POST
 def purge_dataset(request):
     """Deletes dataset from disk, only leaving backup copies."""
     data = json.loads(request.body.decode('utf-8'))
@@ -1593,6 +1574,7 @@ def is_invalid_proj_exp_runnames(name):
 
 
 @login_required
+@require_POST
 def lock_dataset(request):
     data = json.loads(request.body.decode('utf-8'))
     if data['dataset_id']:
@@ -1611,6 +1593,7 @@ def lock_dataset(request):
 
 
 @login_required
+@require_POST
 def unlock_dataset(request):
     data = json.loads(request.body.decode('utf-8'))
     if data['dataset_id']:
@@ -1643,6 +1626,7 @@ def unlock_dataset(request):
 
 
 @login_required
+@require_POST
 def save_dataset(request):
     data = json.loads(request.body.decode('utf-8'))
     if 'newexperimentname' in data and is_invalid_proj_exp_runnames(data['newexperimentname']):
@@ -1995,8 +1979,8 @@ def save_or_update_files(data, user_id):
 
 
 @login_required
+@require_POST
 def accept_or_reject_dset_preassoc_files(request):
-    # FIXME handle errors in classified function!
     data = json.loads(request.body.decode('utf-8'))
     user_denied, status = check_save_permission(data['dataset_id'], request.user)
     if user_denied:

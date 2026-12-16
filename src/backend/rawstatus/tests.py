@@ -1516,7 +1516,7 @@ class TestDeleteFile(BaseFilesTest):
         resp = self.cl.post(self.url, content_type='application/json',
                 data={'item_id': self.oldsf.pk, 'force': True})
         self.assertEqual(resp.status_code, 403)
-        self.user.is_staff = True
+        self.user.is_superuser = True
         self.user.save()
         resp = self.cl.post(self.url, content_type='application/json',
                 data={'item_id': self.oldsf.pk, 'force': True})

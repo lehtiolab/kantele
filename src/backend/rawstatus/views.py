@@ -1080,14 +1080,17 @@ def run_singlefile_qc(sfloc_q, user_op, acqtype):
     return False
 
 
-def get_file_owners(sfile):
-    owners = {x.id for x in User.objects.filter(is_superuser=True)}
-    if hasattr(sfile.rawfile, 'datasetrawfile'):
-        owners.update(dsviews.get_dataset_owners_ids(sfile.rawfile.datasetrawfile.dataset))
-    elif hasattr(sfile, 'analysisresultfile'):
-        owners.add(sfile.analysisresultfile.analysis.user_id)
-    elif hasattr(sfile, 'userfile'):
-        owners.add(sfile.userfile.upload.user_id)
+def authorize_file_change(sfid, user):
+    owners = set()
+    if dset_q := dsmodels.Dataset.objects.filter(datasetrawfile__rawfile__storedfile__id=sfid):
+        dset = dset_q.values('pk', 'runname__experiment__project__pgroup_id').get()
+        return dsmodels.UserPgroup.dataset_save_permission(
+                dset['runname__experiment__project__pgroup_id'], user, dset['pk'])
+    elif arf_q := AnalysisResultFile.objects.filter(sfile_id=sfid):
+        owners.add(x['analysis__user_id'] for x in arf_q.values('analysis__user_id'))
+    elif usrf_q := UserFile.objects.filter(sfile_id=sfid):
+        owners.add(usrf_q.values('upload__user_id').get()['upload__user_id'])
+    owners.update({x.id for x in User.objects.filter(is_superuser=True)})
     return owners
  
 
@@ -1100,35 +1103,36 @@ def rename_file(request):
         return JsonResponse({'error': 'Must use POST'}, status=405)
     data = json.loads(request.body.decode('utf-8'))
     try:
-        sfile = StoredFile.objects.filter(pk=data['sf_id'], deleted=False).select_related(
-            'mzmlfile', 'rawfile').get()
+        sfid = data['sf_id']
         newfilename = os.path.splitext(data['newname'])[0]
+        sfile = StoredFile.objects.filter(pk=sfid, deleted=False).values(
+            'filename', 'mzmlfile', 'rawfile__name').get()
     except (StoredFile.DoesNotExist, KeyError):
         print('Stored file to rename does not exist')
         return JsonResponse({'error': 'File does not exist'}, status=403)
-    if request.user.id not in get_file_owners(sfile):
+    if not authorize_file_change(sfid, request.user.pk):
         return JsonResponse({'error': 'Not authorized to rename this file'}, status=403)
-    elif hasattr(sfile, 'mzmlfile'):
+    elif sfile['mzmlfile']:
         return JsonResponse({'error': 'Files of this type cannot be renamed'}, status=403)
     elif re.match('^[a-zA-Z_0-9\-\.]*$', newfilename) is None:
         return JsonResponse({'error': 'Illegal characters in new file name'}, status=403)
     jobkws = []
-    for sfloc in StoredFileLoc.objects.filter(sfile__rawfile__storedfile=sfile, active=True
+    for sfloc in StoredFileLoc.objects.filter(sfile__rawfile__storedfile__id=sfid, active=True
             ).select_related('sfile__mzmlfile'):
         # go through rawfile to also rename mzml files
         refined = '_refined' if hasattr(sfloc.sfile, 'mzmlfile') and sfloc.sfile.mzmlfile.refined else ''
         fn_ext = os.path.splitext(sfloc.sfile.filename)[1]
         newname = f'{newfilename}{refined}{fn_ext}'
-        jobkw = {'sfloc_id': sfloc.pk, 'newname': newname, 'oldname': sfile.filename}
+        jobkw = {'sfloc_id': sfloc.pk, 'newname': newname, 'oldname': sfile['filename']}
         joberr = check_job_error('rename_file', **jobkw)
         if joberr:
             return JsonResponse({'error': joberr}, status=403)
         jobkws.append(jobkw)
     for jobkw in jobkws:
         create_job_without_check('rename_file', **jobkw)
-    rawfn_ext = os.path.splitext(sfile.rawfile.name)[1]
+    rawfn_ext = os.path.splitext(sfile['rawfile__name'])[1]
     newrawname = f'{newfilename}{rawfn_ext}'
-    RawFile.objects.filter(storedfile=sfile).update(name=newname)
+    RawFile.objects.filter(storedfile__id=sfid).update(name=newname)
     return JsonResponse({})
 
 
@@ -1140,19 +1144,19 @@ def update_sharedfile_description(request):
         return JsonResponse({'error': 'Must use POST'}, status=405)
     data =  json.loads(request.body.decode('utf-8'))
     try:
-        sfile = StoredFile.objects.filter(pk=data['sf_id'], deleted=False).get()
+        sfid = data['sf_id']
         desc = data['desc']
-    except StoredFile.DoesNotExist:
-        return JsonResponse({'error': 'File does not exist'}, status=403)
     except KeyError:
         return JsonResponse({'error': 'Incorrectly called description update'}, status=400)
 
-    if request.user.id not in get_file_owners(sfile):
+    if not StoredFile.objects.filter(pk=sfid).exists():
+        return JsonResponse({'error': 'File does not exist'}, status=403)
+    if not authorize_file_change(sfid, request.user.pk):
         return JsonResponse({'error': 'Not authorized to update description of this file'}, status=403)
 
-    if lf := LibraryFile.objects.filter(sfile=sfile):
+    if lf := LibraryFile.objects.filter(sfile_id=sfid):
         lf.update(description=desc)
-    elif uf := UserFile.objects.filter(sfile=sfile):
+    elif uf := UserFile.objects.filter(sfile_id=sfid):
         uf.update(description=desc)
     else:
         return JsonResponse({'error': 'File is not a shared file'}, status=403)
@@ -1523,8 +1527,8 @@ def delete_file(request):
         if sfloc_q.filter(sfile__mzmlfile__isnull=True) and not data.get('force'):
             return JsonResponse({'error': 'File is in a dataset, force delete, archive entire set, '
                 'or remove it from dataset first'}, status=402)
-        elif dsviews.check_ownership(request.user, dset['runname__experiment__project__pgroup_id'],
-                dset['pk'], dset['deleted']):
+        elif dsmodels.UserPgroup.dataset_save_permission(
+                dset['runname__experiment__project__pgroup_id'], request.user, dset['pk']):
             dset_id = dset['pk']
         else:
             return JsonResponse({'error': 'File is in a dataset which you are not authorized to '

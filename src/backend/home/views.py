@@ -23,7 +23,7 @@ from analysis import views as av
 from analysis import jobs as aj
 from datasets import models as dm
 from datasets import jobs as dsjobs
-from datasets.views import check_ownership, get_dset_storestate, fill_sampleprepparam, populate_proj, distribute_dset_files
+from datasets.views import get_dset_storestate, fill_sampleprepparam, populate_proj, distribute_dset_files
 from rawstatus import models as filemodels
 from jobs import jobs as jj
 from jobs import views as jv
@@ -718,11 +718,8 @@ def populate_dset(dbdsets, user):
         dsfiles_ids = [x['pk'] for x in dsfiles.values('pk')]
         ownerq = dsmodels.DatasetOwner.objects.filter(dataset_id=dset['pk'])
         owners = [x['user_id'] for x in ownerq.values('user_id')]
-        is_owner  = check_ownership(user, dset['runname__experiment__project__pgroup_id'],
-                dset['deleted'], owners) 
         dsets[dset['pk']] = {
             'id': dset['pk'],
-            'own': is_owner,
             'usr': ownerq.values('user__username').first()['user__username'],
             'deleted': dset['deleted'],
             'proj': dset['runname__experiment__project__name'],
@@ -1194,8 +1191,9 @@ def create_mzmls(request):
     and therefore need the same parameters when creating mzML files'''
     data = json.loads(request.body.decode('utf-8'))
     try:
-        dset = dsmodels.Dataset.objects.get(pk=data['dsid'], deleted=False)
-        pwiz = anmodels.Proteowizard.objects.get(pk=data['pwiz_id'])
+        dset = dsmodels.Dataset.objects.values('runname__experiment__project__pgroup_id',
+            'securityclass').get(pk=data['dsid'], deleted=False)
+        pwiz = anmodels.Proteowizard.objects.values('nf_version_id').get(pk=data['pwiz_id'])
     except KeyError:
         return JsonResponse({'error': 'Bad request data'}, status=400)
     except anmodels.Proteowizard.DoesNotExist:
@@ -1203,12 +1201,16 @@ def create_mzmls(request):
     except dsmodels.Dataset.DoesNotExist:
         return JsonResponse({'error': 'Dataset does not exist or is deleted'}, status=403)
     
+    if not dsmodels.UserPgroup.dataset_storage_mzmlconvert_change(
+            dset['runname__experiment__project__pgroup_id'], request.user):
+        return JsonResponse({'error': 'You are not authorized to create mzML files for this dataset'},
+            status=403)
     # Use proteowizard or thermorawfileparser, but must define pwiz filters and options,
     # even when trfp does not have those, dont want user to choose (yet)
     # FIXME Bruker DDA would be a case for mzML that needs to choose pwiz over trfp
     pwiz_filters = ['precursorRefine']
     pwiz_options = []
-    ds_instype = dset.datasetrawfile_set.distinct('rawfile__producer__msinstrument__instrumenttype')
+    ds_instype = dsmodels.DatasetRawFile.objects.filter(dataset_id=data['dsid']).distinct('rawfile__producer__msinstrument__instrumenttype')
     if ds_instype.count() > 1:
         return JsonResponse({'error': 'Dataset contains data from multiple instrument types, cannot convert all in the same way, separate them'}, status=403)
     if ds_instype.filter(rawfile__producer__msinstrument__instrumenttype__name='timstof').exists():
@@ -1217,15 +1219,15 @@ def create_mzmls(request):
 
     num_rawfns = filemodels.RawFile.objects.filter(datasetrawfile__dataset_id=data['dsid']).count()
     mzmls_exist = filemodels.StoredFile.objects.filter(deleted=False, storedfileloc__active=True,
-            rawfile__datasetrawfile__dataset=dset, checked=True, mzmlfile__isnull=False)
-    mzmls_exist_samepw = mzmls_exist.filter(mzmlfile__pwiz=pwiz)
+            rawfile__datasetrawfile__dataset_id=data['dsid'], checked=True, mzmlfile__isnull=False)
+    mzmls_exist_samepw = mzmls_exist.filter(mzmlfile__pwiz=data['pwiz_id'])
     if num_rawfns == mzmls_exist_samepw.count():
         return JsonResponse({'error': 'This dataset already has existing mzML files of that '
             'proteowizard version'}, status=403)
     # Get all sfl which are on a share attached to analysis server
     servershares = filemodels.ServerShare.objects.filter(fileservershare__server__active=True,
             active=True, fileservershare__server__analysisserverprofile__isnull=False)
-    rawsfl = filemodels.StoredFileLoc.objects.filter(sfile__rawfile__datasetrawfile__dataset=dset,
+    rawsfl = filemodels.StoredFileLoc.objects.filter(sfile__rawfile__datasetrawfile__dataset_id=data['dsid'],
             active=True, sfile__mzmlfile__isnull=True, servershare__in=servershares)
     source_ssid = False
     for servershare_test in rawsfl.values('servershare').annotate(nrsf=Count('servershare')):
@@ -1237,7 +1239,7 @@ def create_mzmls(request):
             'with analysis capability, please make sure it is correctly stored'}, status=403)
     # Select possible servers
     nfwf = anmodels.NextflowWfVersionParamset.objects.select_related('nfworkflow').get(
-            pk=pwiz.nf_version_id)
+            pk=pwiz['nf_version_id'])
     if anaprof_q := filemodels.AnalysisServerProfile.objects.filter(server__active=True,
             nfreposerverconfig__nfconfigversion__nfpipe=nfwf,
             server__fileservershare__share_id=source_ssid):
@@ -1248,30 +1250,31 @@ def create_mzmls(request):
 
     # Saving starts here
     # Remove other pwiz mzMLs
-    other_pwiz_mz = mzmls_exist.exclude(mzmlfile__pwiz=pwiz)
+    other_pwiz_mz = mzmls_exist.exclude(mzmlfile__pwiz_id=data['pwiz_id'])
     if other_pwiz_mz.count():
         del_sf_pk = [x['pk'] for x in other_pwiz_mz.values('pk')]
         del_sfl_q = filemodels.StoredFileLoc.objects.filter(sfile_id__in=del_sf_pk)
         # redefine query since now all the mzmls to deleted are marked deleted=T
-        for dss in dsmodels.DatasetServer.objects.filter(dataset=dset, active=True).values('pk',
+        for dss in dsmodels.DatasetServer.objects.filter(dataset_id=data['dsid'], active=True).values('pk',
                 'storageshare_id'):
             sfl_pk_rm = [x['pk'] for x in del_sfl_q.filter(servershare_id=dss['storageshare_id']
                 ).values('pk')]
             create_job('remove_dset_files_servershare', dss_id=dss['pk'], sfloc_ids=sfl_pk_rm)
         other_pwiz_mz.update(deleted=True)
         del_sfl_q.update(active=False)
+
     # Now queue the convert, then queue redistribution to other places
     # Pick one but any servershare which is reachable on an analysis server:
     # Leave out existing mzMLs in case of half-complete dataset (e.g. when 
     # broken mzMLs have been deleted by admin)
     srcsfl_pk = [x['pk'] for x in rawsfl.filter(servershare_id=source_ssid).exclude(
         sfile__rawfile__in=[x['rawfile'] for x in mzmls_exist_samepw.values('rawfile')]).values('pk')]
-    dss_id = dsmodels.DatasetServer.objects.filter(dataset=dset,
+    dss_id = dsmodels.DatasetServer.objects.filter(dataset_id=data['dsid'],
             storageshare_id=source_ssid).values('pk').get()['pk']
 
     # we dont do error checking earlier, before deleting old mzML, because deleting those is fine
     mzjob = create_job('convert_dataset_mzml', options=pwiz_options, filters=pwiz_filters, dss_id=dss_id,
-            pwiz_id=pwiz.pk, timestamp=datetime.strftime(datetime.now(), '%Y%m%d_%H.%M'),
+            pwiz_id=data['pwiz_id'], timestamp=datetime.strftime(datetime.now(), '%Y%m%d_%H.%M'),
             server_id=anaprofile['server_id'], anaserverprofile_id=anaprofile['pk'],
             sfloc_ids=srcsfl_pk)
     if mzjob['error']:
@@ -1284,8 +1287,8 @@ def create_mzmls(request):
         src_share_ids = [x['servershare_id'] for x in existing_sfl.values('servershare_id')]
         # FIXME sotrgae_loc_ui or storage_loc
         dstshare_ids_paths = {x.storageshare_id: x.storage_loc_ui for x in  dsmodels.DatasetServer.objects.filter(
-                dataset_id=dset.pk, active=True).exclude(storageshare__id__in=src_share_ids)}
-        distribute_dset_files(dset.pk, dset.securityclass, [source_ssid], existing_sfl, dstshare_ids_paths)
+                dataset_id=data['dsid'], active=True).exclude(storageshare__id__in=src_share_ids)}
+        distribute_dset_files(data['dsid'], dset['securityclass'], [source_ssid], existing_sfl, dstshare_ids_paths)
 
     return JsonResponse({})
 
@@ -1297,14 +1300,20 @@ def refine_mzmls(request):
     Jobs and analysis entries are not created for dsets with full set of refined mzmls (403)."""
     data = json.loads(request.body.decode('utf-8'))
     try:
-        dset = dsmodels.Dataset.objects.select_related('quantdataset__quanttype').get(pk=data['dsid'], deleted=False)
+        dset = dsmodels.Dataset.objects.values('runname__experiment__project__pgroup_id',
+            'quantdataset__quanttype__shortname', 'securityclass').get(pk=data['dsid'], deleted=False)
     except dsmodels.Dataset.DoesNotExist:
         return JsonResponse({'error': 'Dataset does not exist or is deleted'}, status=403)
     except KeyError:
         return JsonResponse({'error': 'Bad request data'}, status=400)
 
+    if not dsmodels.UserPgroup.dataset_storage_mzmlconvert_change(
+            dset['runname__experiment__project__pgroup_id'], request.user):
+        return JsonResponse({'error': 'You are not authorized to create mzML files for this dataset'},
+            status=403)
     # TODO qe and qehf are sort of same instrument type really for MSGF (but not qehfx)
-    ds_instype_q = dset.datasetrawfile_set.distinct('rawfile__producer__msinstrument__instrumenttype')
+    dsraws = dsmodels.DatasetRawFile.objects.filter(dataset_id=data['dsid'])
+    ds_instype_q = dsraws.distinct('rawfile__producer__msinstrument__instrumenttype')
     if ds_instype_q.count() > 1:
         insts = ','.join(x.rawfile.producer.msinstrument.instrumenttype.name for x in ds_instype_q)
         return JsonResponse({'error': 'Dataset contains data from multiple instrument types: '
@@ -1315,14 +1324,14 @@ def refine_mzmls(request):
 
     # Check if existing normal/refined mzMLs (normal mzMLs can be deleted for this 
     # due to age, its just the number we need, but refined mzMLs should not be)
-    mzmls = filemodels.StoredFile.objects.filter(rawfile__datasetrawfile__dataset=dset, 
+    mzmls = filemodels.StoredFile.objects.filter(rawfile__datasetrawfile__dataset_id=data['dsid'], 
             mzmlfile__isnull=False, checked=True, deleted=False)
     existing_refined = mzmls.filter(mzmlfile__refined=True, storedfileloc__active=True
             ).distinct('pk')
     normal_mzml = mzmls.filter(mzmlfile__refined=False)
     # need to distinct because join on sfl can duplicate rows
     nr_exist_mzml = normal_mzml.filter(storedfileloc__active=True).distinct('pk').count()
-    nr_dsrs = dset.datasetrawfile_set.count()
+    nr_dsrs = dsraws.count()
     if not nr_dsrs:
         return JsonResponse({'error': 'There are no raw files in dataset'}, status=403)
     elif nr_exist_mzml < nr_dsrs:
@@ -1332,7 +1341,7 @@ def refine_mzmls(request):
 
     # Check if we have files on a server with analysis
     # there should never be active sflocs of multiple pwiz versions
-    mzmlsfl = filemodels.StoredFileLoc.objects.filter(sfile__rawfile__datasetrawfile__dataset=dset,
+    mzmlsfl = filemodels.StoredFileLoc.objects.filter(sfile__rawfile__datasetrawfile__dataset_id=data['dsid'],
             active=True, sfile__mzmlfile__isnull=False,
             servershare__fileservershare__server__analysisserverprofile__isnull=False,
             servershare__active=True, servershare__fileservershare__server__active=True)
@@ -1353,7 +1362,7 @@ def refine_mzmls(request):
         return JsonResponse({'error': 'Wrong workflow to refine with'}, status=403)
 
     # Pick one but any servershare which is reachable on an analysis server:
-    srcdss = dsmodels.DatasetServer.objects.filter(dataset=dset,
+    srcdss = dsmodels.DatasetServer.objects.filter(dataset_id=data['dsid'],
             storageshare_id__in=mzmlsfl.values('servershare_id')).values('pk', 'storageshare_id').first()
     if anaprof_q := filemodels.AnalysisServerProfile.objects.filter(
             nfreposerverconfig__nfconfigversion__nfpipe_id=data['wfid'], server__active=True,
@@ -1368,14 +1377,14 @@ def refine_mzmls(request):
     # or queueing jobs)
     # Always create new analysis - some kind of trail, otherwise you get same analysis for each
     # refining in time
-    analysis = anmodels.Analysis.objects.create(user=request.user, name=f'refine_dataset_{dset.pk}',
+    analysis = anmodels.Analysis.objects.create(user=request.user, name=f'refine_dataset_{data["dsid"]}',
             editable=False, securityclass=filemodels.DataSecurityClass.NOSECURITY)
 
     dss_id, source_ssid = srcdss['pk'], srcdss['storageshare_id']
     srcsfl_pk = [x['pk'] for x in mzmlsfl.filter(servershare_id=source_ssid).exclude(
         sfile__rawfile__in=[x['rawfile'] for x in existing_refined.values('rawfile')]).values('pk')]
     job = create_job('refine_mzmls', dss_id=dss_id, analysis_id=analysis.id, wfv_id=data['wfid'],
-            sfloc_ids=srcsfl_pk, dbfn_id=dbid, qtype=dset.quantdataset.quanttype.shortname,
+            sfloc_ids=srcsfl_pk, dbfn_id=dbid, qtype=dset['quantdataset__quanttype__shortname'],
             instrument=instrument, anaserverprofile_id=anaprofile['pk'],
             server_id=anaprofile['server_id'])
     if job['error']:
@@ -1390,8 +1399,8 @@ def refine_mzmls(request):
         src_share_ids = [x['servershare_id'] for x in existing_sfl.values('servershare_id')]
         # FIXME sotrgae_loc_ui or storage_loc
         dstshare_ids_paths = {x.storageshare_id: x.storage_loc_ui for x in  dsmodels.DatasetServer.objects.filter(
-                dataset_id=dset.pk, active=True).exclude(storageshare__id__in=src_share_ids)}
-        distribute_dset_files(dset.pk, dset.securityclass, [source_ssid], existing_sfl, dstshare_ids_paths)
+                dataset_id=data['dsid'], active=True).exclude(storageshare__id__in=src_share_ids)}
+        distribute_dset_files(data['dsid'], dset['securityclass'], [source_ssid], existing_sfl, dstshare_ids_paths)
     uwf = anmodels.UserWorkflow.objects.get(nfwfversionparamsets=data['wfid'],
             wftype=anmodels.UserWorkflow.WFTypeChoices.SPEC)
     anmodels.NextflowSearch.objects.update_or_create(analysis=analysis, defaults={
@@ -1414,8 +1423,8 @@ def delete_mzmls(request):
         return JsonResponse({'error': 'Proteowizard version does not exist'}, status=400)
     except dsmodels.Dataset.DoesNotExist:
         return JsonResponse({'error': 'Dataset does not exist or is deleted'}, status=403)
-    if not check_ownership(request.user, dset['runname__experiment__project__pgroup_id'],
-                dset['pk'], dset['deleted']):
+    if not dsmodels.UserPgroup.dataset_storage_mzmlconvert_change(
+            dset['runname__experiment__project__pgroup_id'], request.user):
         return JsonResponse({'error': 'File is in a dataset which you are not authorized to '
             'change'}, status=403)
 

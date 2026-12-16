@@ -634,19 +634,21 @@ class UpdateProjectTest(BaseIntegrationTest):
     url = '/datasets/update/project/'
 
     def test_no_ownership_fail(self):
-        run = dm.RunName.objects.create(name='someoneelsesrun', experiment=self.exp1)
-        ds = dm.Dataset.objects.create(date=self.p1.registered, runname=run,
-                datatype=self.dtype, securityclass=max(rm.DataSecurityClass))
-        dss = dm.DatasetServer.objects.create(dataset=ds, storage_loc='test',
-                storage_loc_ui='test', storageshare=self.ssnewstore, startdate=timezone.now())
-        otheruser = User.objects.create(username='test', password='test')
-        dm.DatasetOwner.objects.create(dataset=ds, user=otheruser)
+        #run = dm.RunName.objects.create(name='someoneelsesrun', experiment=self.exp1)
+        #ds = dm.Dataset.objects.create(date=self.p1.registered, runname=run,
+        #        datatype=self.dtype, securityclass=max(rm.DataSecurityClass))
+        #dss = dm.DatasetServer.objects.create(dataset=ds, storage_loc='test',
+        #        storage_loc_ui='test', storageshare=self.ssnewstore, startdate=timezone.now())
+        #otheruser = User.objects.create(username='test', password='test')
+        #dm.DatasetOwner.objects.create(dataset=ds, user=otheruser)
         resp = self.cl.post(self.url, content_type='application/json',
                 data={'projid': self.p1.pk, 'newname': 'testnewp', 'pi_id': self.p1.pi_id,
                     'pgroup_id': self.p1.pgroup_id, 'extref': self.p1.externalref, 'newpiname': ''})
         self.assertEqual(resp.status_code, 403)
 
     def test_id_name_fails(self):
+        self.upgroup.admin = True
+        self.upgroup.save()
         resp = self.cl.post(self.url, content_type='application/json',
                 data={'projid': self.p1.pk+1000, 'newname': 'testnewp', 'pi_id': self.p1.pi_id,
                     'pgroup_id': self.p1.pgroup_id, 'extref': self.p1.externalref, 'newpiname': ''})
@@ -666,6 +668,8 @@ class UpdateProjectTest(BaseIntegrationTest):
         self.assertFalse(dm.ProjectLog.objects.exists())
 
     def test_rename_ok(self):
+        self.upgroup.admin = True
+        self.upgroup.save()
         newname = 'testnewname'
         self.assertEqual(dm.Project.objects.filter(name=newname).count(), 0)
         resp = self.cl.post(self.url, content_type='application/json',
@@ -697,6 +701,8 @@ class UpdateProjectTest(BaseIntegrationTest):
             self.dss.storage_loc, self.f3sf.filename)))
 
     def test_if_added_removed_files_ok(self):
+        self.upgroup.admin = True
+        self.upgroup.save()
         # first rename job http request, then add files, then jobs run:
         newname = 'testnewname'
         self.assertEqual(dm.Project.objects.filter(name=newname).count(), 0)
@@ -760,6 +766,8 @@ class UpdateProjectTest(BaseIntegrationTest):
         self.assertTrue(newsfl.exists())
 
     def test_rename_empty_dset(self):
+        self.upgroup.admin = True
+        self.upgroup.save()
         newname = 'testnewname'
         self.assertEqual(dm.Project.objects.filter(name=newname).count(), 0)
         # make sure dset empty
@@ -1197,6 +1205,8 @@ class MergeProjectsTest(BaseTest):
     def test_dataset_exp_run_collision_fail(self):
         """When datasets of different projects have identical experiment and run names,
         we cannot merge projects"""
+        self.upgroup.admin = True
+        self.upgroup.save()
         exp3 = dm.Experiment.objects.create(name='e1', project=self.p2)
         run3 = dm.RunName.objects.create(name=self.run1.name, experiment=exp3)
         ds3 = dm.Dataset.objects.create(date=self.p2.registered, runname=run3,
@@ -1214,6 +1224,8 @@ class MergeProjectsTest(BaseTest):
         assert ds1/ds2 under same project
         assert storage loc has been changed
         """
+        self.upgroup.admin = True
+        self.upgroup.save()
         run2 = dm.RunName.objects.create(name='run2', experiment=self.exp2)
         oldstorloc = 'testloc2'
         newstorloc = os.path.join(self.p1.name, self.exp2.name, self.dtype.name, run2.name)
@@ -1257,6 +1269,8 @@ class MergeProjectsTest(BaseTest):
         assert storage loc has been changed
         assert old exp has been deleted
         """
+        self.upgroup.admin = True
+        self.upgroup.save()
         exp3 = dm.Experiment.objects.create(name=self.exp1.name, project=self.p2)
         run3 = dm.RunName.objects.create(name='run3', experiment=exp3)
         oldstorloc = 'testloc3'
@@ -1620,21 +1634,15 @@ class TestArchiveProject(BaseTest):
         resp = self.cl.post(self.url, content_type='application/json', data={'item_id': False})
         self.assertEqual(resp.status_code, 400)
         self.assertEqual(resp.json()['error'], 'No project specified for closing')
-
-        # Wrong user
-        run = dm.RunName.objects.create(name='someoneelsesrun', experiment=self.exp1)
-        ds = dm.Dataset.objects.create(date=self.p1.registered, runname=run,
-                datatype=self.dtype, securityclass=max(rm.DataSecurityClass))
-        dm.DatasetServer.objects.create(dataset=ds, storage_loc='test',
-                storage_loc_ui='test', storageshare=self.ssnewstore, startdate=timezone.now())
-        otheruser = User.objects.create(username='test', password='test')
-        dm.DatasetOwner.objects.create(dataset=ds, user=otheruser)
+        # No permission
         resp = self.cl.post(self.url, content_type='application/json', data={'item_id': self.p1.pk})
         self.assertEqual(resp.status_code, 403)
-        self.assertEqual(resp.json()['error'], 'User has no permission to update this project, does not own all datasets in project')
+        self.assertEqual(resp.json()['error'], 'You do not have rights to close this project')
 
     def test_ok(self):
         # p1, no expiration
+        self.upgroup.admin = True
+        self.upgroup.save()
         dsrmjob = jm.Job.objects.filter(funcname='remove_dset_files_servershare',
                 state=Jobstates.PENDING)
         resp = self.cl.post(self.url, content_type='application/json',
@@ -1664,6 +1672,8 @@ class TestArchiveProject(BaseTest):
 
     def test_delete_analysis_first_backup(self):
         # When a project closes, also delete its analyses
+        self.upgroup.admin = True
+        self.upgroup.save()
         dsa = am.DatasetAnalysis.objects.create(analysis=self.ana, dataset=self.ds)
         resp = self.cl.post(self.url, content_type='application/json',
                 data={'item_id': self.p1.pk, 'expires_in_days': False})
@@ -1682,6 +1692,8 @@ class TestArchiveProject(BaseTest):
         # When a project closes, also delete its analyses
         # But do not delete when 2 projects are in one analysis and one of them
         # is not the one being closed
+        self.upgroup.admin = True
+        self.upgroup.save()
         rm.PDCBackedupFile.objects.create(storedfile=self.anasfile, pdcpath=self.anasfile.md5,
                 success=True)
         am.DatasetAnalysis.objects.create(analysis=self.ana, dataset=self.ds)
